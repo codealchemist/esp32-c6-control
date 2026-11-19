@@ -7,6 +7,9 @@ the top of the file.
 
 **Outside size: about 85 × 45 × 38 mm** (W × H × D).
 
+The board's and the cell's sizes and specs, with dimension drawings, are in
+[`SPECS.md`](SPECS.md).
+
 Ready-to-print STLs from the default parameters are in [`stl/`](stl/):
 `panel_case_body.stl` and `panel_case_lid.stl`. Regenerate them if you change
 any parameter.

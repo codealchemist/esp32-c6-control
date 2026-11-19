@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="661" height="282" viewBox="0 0 661 282">
+<style>
+  text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .t { font-size: 15px; font-weight: 600; }
+  .s { font-size: 12px; fill: #59636e; }
+  .d { font-size: 12px; fill: #0969da; font-weight: 600; }
+  .p { font-size: 8px; fill: #e6edf3; }
+  .dl { stroke: #0969da; stroke-width: 1; fill: none; }
+  .ext { stroke: #8c959f; stroke-width: 0.75; stroke-dasharray: 3 2; fill: none; }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0.8 L8,4 L0,7.2 z" fill="#0969da"/>
+  </marker>
+</defs>
+<rect width="661" height="282" fill="#ffffff"/>
+<text class="t" x="40" y="30">Protected 18650 cell (side)</text>
+<text class="s" x="40" y="47">The protection board adds ~2–5 mm at the minus end</text>
+<rect x="40" y="100" width="345.0" height="92.0" rx="8" fill="#2f6f4f"/>
+<rect x="385.0" y="133.5" width="4.0" height="25.0" rx="2" fill="#adb5bd"/>
+<text x="373.0" y="152.0" text-anchor="end" style="fill:#fff;font-size:18px;font-weight:700">+</text>
+<rect x="40" y="100" width="20.0" height="92.0" rx="8" fill="#24563d"/>
+<text x="48.0" y="152.0" style="fill:#fff;font-size:18px;font-weight:700">−</text>
+<line class="dl" x1="60.0" y1="90.0" x2="385.0" y2="90.0" marker-start="url(#a)" marker-end="url(#a)"/>
+<text class="d" x="222.5" y="85.0" text-anchor="middle">≈65 bare cell</text>
+<line class="ext" x1="40.0" y1="182.0" x2="40.0" y2="220.0"/>
+<line class="ext" x1="389.0" y1="182.0" x2="389.0" y2="220.0"/>
+<line class="dl" x1="40.0" y1="220.0" x2="389.0" y2="220.0" marker-start="url(#a)" marker-end="url(#a)"/>
+<text class="d" x="214.5" y="234.0" text-anchor="middle">67–70 protected, button top</text>
+<line class="ext" x1="385.0" y1="100.0" x2="413.0" y2="100.0"/>
+<line class="ext" x1="385.0" y1="192.0" x2="413.0" y2="192.0"/>
+<line class="dl" x1="413.0" y1="100.0" x2="413.0" y2="192.0" marker-start="url(#a)" marker-end="url(#a)"/>
+<text class="d" x="419.0" y="150.0" text-anchor="start">Ø18.0–18.6</text>
+<text class="t" x="545.0" y="30" text-anchor="middle">End</text>
+<circle cx="545.0" cy="146.0" r="46.0" fill="#2f6f4f"/>
+<circle cx="545.0" cy="146.0" r="12.5" fill="#adb5bd"/>
+<line class="ext" x1="499.0" y1="146.0" x2="499.0" y2="220.0"/>
+<line class="ext" x1="591.0" y1="146.0" x2="591.0" y2="220.0"/>
+<line class="dl" x1="499.0" y1="220.0" x2="591.0" y2="220.0" marker-start="url(#a)" marker-end="url(#a)"/>
+<text class="d" x="545.0" y="234.0" text-anchor="middle">Ø18</text>
+<text class="s" x="649" y="272" text-anchor="end">mm · the case allows Ø18.6 × 70 (batt_d, batt_len)</text>
+</svg>

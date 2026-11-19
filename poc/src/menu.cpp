@@ -62,6 +62,19 @@ bool confirm(const String &text, const char *yesLabel) {
   return waitAny(10000) == InputEvent::SecondaryAction;
 }
 
+// A menu item's "confirm": ask before running it, however it's run (tile,
+// knob or shortcut button). `true` asks "<label>?"; { "text", "yes" } sets the
+// question and the confirm button. True when it may run.
+bool confirmNode(JsonObjectConst n) {
+  JsonVariantConst c = n["confirm"];
+  if (c.isNull() || (c.is<bool>() && !c.as<bool>())) return true;
+  String text = c["text"] | "";
+  if (text.isEmpty()) text = String(n["label"] | "Run it") + "?";
+  const bool ok = confirm(text, c["yes"] | "OK");
+  if (!ok) Serial.printf("[Menu] %s: cancelled at its confirmation\n", n["id"] | "?");
+  return ok;
+}
+
 const char *nodeSymbol(JsonObjectConst n) {
   const String type = n["type"] | "";
   if (type == "folder") {
@@ -1133,6 +1146,7 @@ void runShortcut() {
     gPill.resolvedAt = millis();
     return;
   }
+  if (!confirmNode(node)) return;
   const String type = node["type"] | "";
   String label = node["label"] | id;
   // Scenes with an "off": press once to run the scene, again to turn it off.
@@ -2525,6 +2539,7 @@ void openNode(JsonObjectConst node, const String &path) {
   const String type = node["type"] | "";
   const String label = node["label"] | "";
   Serial.println("[Menu] open " + String(node["id"] | "?") + " (" + type + ")");
+  if ((type == "task" || type == "switch" || type == "action") && !confirmNode(node)) return;
   if (type == "task") {
     startTileTask(node);
   } else if (type == "switch") {

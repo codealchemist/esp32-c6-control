@@ -79,7 +79,11 @@
             "qos": 1,
             "expectsResult": true
           },
-          "shortcut": true
+          "shortcut": true,
+          "confirm": {
+            "text": "Skip and remove the song\nfrom its playlist?",
+            "yes": "Drop"
+          }
         },
         {
           "id": "spotify-player",

@@ -150,6 +150,24 @@ struct Validator {
       }
     }
 
+    // "confirm": ask before running. true, or { "text": question, "yes": button }.
+    JsonVariantConst cf = n["confirm"];
+    if (!cf.isNull()) {
+      if (type != "task" && type != "switch" && type != "action") {
+        error(where, "confirm is only for task, switch and action items");
+      } else if (cf.is<JsonObjectConst>()) {
+        for (JsonPairConst kv : cf.as<JsonObjectConst>()) {
+          const String k = kv.key().c_str();
+          if (k != "text" && k != "yes") error(where, "confirm takes only text and yes");
+          else if (!kv.value().is<const char *>()) error(where, "confirm." + k + " must be a string");
+        }
+        if (String(cf["text"] | "").length() > 80) error(where, "confirm.text is longer than 80 characters");
+        if (String(cf["yes"] | "").length() > 12) error(where, "confirm.yes is longer than 12 characters");
+      } else if (!cf.is<bool>()) {
+        error(where, "confirm must be true, false or { \"text\", \"yes\" }");
+      }
+    }
+
     String detail;
     if (type == "task") {
       s.tasks++;

@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="730" viewBox="0 0 1080 730">
+<style>
+  text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; font-size: 13px; }
+  .t { font-size: 20px; font-weight: 700; }
+  .b { font-weight: 600; }
+  .s2 { fill: #59636e; }
+  .warn { fill: #cf222e; font-weight: 600; }
+  .on { fill: #ffffff; font-size: 12px; }
+  .on.b { font-size: 15px; font-weight: 700; }
+  .on.s { font-size: 11px; font-weight: 600; }
+  .on.big { font-size: 22px; font-weight: 700; }
+  .on.dim, .pin.dim { fill: #8b949e; }
+  .pin { fill: #ffffff; font-size: 10px; font-weight: 600; }
+</style>
+<rect width="1080" height="730" fill="#ffffff"/>
+<rect x="420" y="120" width="221.0" height="400.5" rx="51.8" fill="#2d333b"/>
+<rect x="490.0" y="118.0" width="81.0" height="30.6" rx="7" fill="#adb5bd"/>
+<text class="on" x="530.5" y="166.6" text-anchor="middle" >USB-C</text>
+<circle cx="453.9" cy="144.8" r="12" fill="#c9a227"/>
+<circle cx="453.9" cy="144.8" r="7" fill="#fff"/>
+<circle cx="607.0" cy="144.8" r="12" fill="#c9a227"/>
+<circle cx="607.0" cy="144.8" r="7" fill="#fff"/>
+<circle cx="453.9" cy="495.8" r="12" fill="#c9a227"/>
+<circle cx="453.9" cy="495.8" r="7" fill="#fff"/>
+<circle cx="607.0" cy="495.8" r="12" fill="#c9a227"/>
+<circle cx="607.0" cy="495.8" r="7" fill="#fff"/>
+<rect x="443.5" y="201.6" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="208.6" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="212.6" text-anchor="start" >VBUS</text>
+<rect x="443.5" y="224.5" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="450.5" cy="231.5" r="3.2" fill="#2d333b"/>
+<text class="pin" x="463.5" y="235.5" text-anchor="start" >GND</text>
+<rect x="443.5" y="247.4" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="254.4" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="258.4" text-anchor="start" >TXD</text>
+<rect x="443.5" y="270.2" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="450.5" cy="277.2" r="3.2" fill="#2d333b"/>
+<text class="pin" x="463.5" y="281.2" text-anchor="start" >RXD</text>
+<rect x="443.5" y="293.1" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="300.1" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="304.1" text-anchor="start" >RST</text>
+<rect x="443.5" y="315.9" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="322.9" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="326.9" text-anchor="start" >1</text>
+<rect x="443.5" y="338.8" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="345.8" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="349.8" text-anchor="start" >2</text>
+<rect x="443.5" y="361.7" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="450.5" cy="368.7" r="3.2" fill="#2d333b"/>
+<text class="pin" x="463.5" y="372.7" text-anchor="start" >3</text>
+<rect x="443.5" y="384.5" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="450.5" cy="391.5" r="3.2" fill="#2d333b"/>
+<text class="pin" x="463.5" y="395.5" text-anchor="start" >4</text>
+<rect x="443.5" y="407.4" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="414.4" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="418.4" text-anchor="start" >5</text>
+<rect x="443.5" y="430.2" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="450.5" cy="437.2" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="463.5" y="441.2" text-anchor="start" >6</text>
+<rect x="603.5" y="201.6" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="610.5" cy="208.6" r="3.2" fill="#2d333b"/>
+<text class="pin" x="597.5" y="212.6" text-anchor="end" >VBAT</text>
+<rect x="603.5" y="224.5" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="610.5" cy="231.5" r="3.2" fill="#2d333b"/>
+<text class="pin" x="597.5" y="235.5" text-anchor="end" >GND</text>
+<rect x="603.5" y="247.4" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="610.5" cy="254.4" r="3.2" fill="#2d333b"/>
+<text class="pin" x="597.5" y="258.4" text-anchor="end" >GND</text>
+<rect x="603.5" y="270.2" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="610.5" cy="277.2" r="3.2" fill="#2d333b"/>
+<text class="pin" x="597.5" y="281.2" text-anchor="end" >3V3</text>
+<rect x="603.5" y="293.1" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="300.1" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="304.1" text-anchor="end" >SCL</text>
+<rect x="603.5" y="315.9" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="322.9" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="326.9" text-anchor="end" >SDA</text>
+<rect x="603.5" y="338.8" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="345.8" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="349.8" text-anchor="end" >13</text>
+<rect x="603.5" y="361.7" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="368.7" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="372.7" text-anchor="end" >12</text>
+<rect x="603.5" y="384.5" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="391.5" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="395.5" text-anchor="end" >9</text>
+<rect x="603.5" y="407.4" width="14" height="14" rx="2" fill="#768390"/>
+<circle cx="610.5" cy="414.4" r="3.2" fill="#2d333b"/>
+<text class="pin dim" x="597.5" y="418.4" text-anchor="end" >8</text>
+<rect x="603.5" y="430.2" width="14" height="14" rx="2" fill="#e6edf3"/>
+<circle cx="610.5" cy="437.2" r="3.2" fill="#2d333b"/>
+<text class="pin" x="597.5" y="441.2" text-anchor="end" >7</text>
+<text class="on" x="530.5" y="464.5" text-anchor="middle" >ESP32-C6-Touch-LCD-1.47</text>
+<text class="on dim" x="530.5" y="479.5" text-anchor="middle" >back (component side)</text>
+<rect x="70" y="150" width="180" height="92" rx="6" fill="#1f6feb" opacity="0.92"/>
+<circle cx="122" cy="196" r="30" fill="#d0d7de"/>
+<circle cx="122" cy="196" r="13" fill="#8c959f"/>
+<text class="on b" x="202.0" y="192.0" text-anchor="middle" >KY-040</text>
+<text class="on" x="202.0" y="210.0" text-anchor="middle" >encoder</text>
+<rect x="90.0" y="242.0" width="4" height="16" fill="#adb5bd"/>
+<text class="on s" x="92.0" y="234.0" text-anchor="middle" >GND</text>
+<rect x="124.0" y="242.0" width="4" height="16" fill="#adb5bd"/>
+<text class="on s" x="126.0" y="234.0" text-anchor="middle" >+</text>
+<rect x="158.0" y="242.0" width="4" height="16" fill="#adb5bd"/>
+<text class="on s" x="160.0" y="234.0" text-anchor="middle" >SW</text>
+<rect x="192.0" y="242.0" width="4" height="16" fill="#adb5bd"/>
+<text class="on s" x="194.0" y="234.0" text-anchor="middle" >DT</text>
+<rect x="226.0" y="242.0" width="4" height="16" fill="#adb5bd"/>
+<text class="on s" x="228.0" y="234.0" text-anchor="middle" >CLK</text>
+<polyline points="228.0,258.0 228.0,368.7 450.5,368.7" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="228.0,258.0 228.0,368.7 450.5,368.7" fill="none" stroke="#0969da" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450.5" cy="368.7" r="4.5" fill="#0969da" stroke="#fff" stroke-width="1.5"/>
+<polyline points="160.0,258.0 160.0,391.5 450.5,391.5" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="160.0,258.0 160.0,391.5 450.5,391.5" fill="none" stroke="#bf8700" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450.5" cy="391.5" r="4.5" fill="#bf8700" stroke="#fff" stroke-width="1.5"/>
+<polyline points="194.0,258.0 194.0,560.0 680.5,560.0 680.5,437.2 610.5,437.2" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="194.0,258.0 194.0,560.0 680.5,560.0 680.5,437.2 610.5,437.2" fill="none" stroke="#1a7f37" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.5" cy="437.2" r="4.5" fill="#1a7f37" stroke="#fff" stroke-width="1.5"/>
+<polyline points="126.0,258.0 126.0,578.0 698.5,578.0 698.5,277.2 610.5,277.2" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="126.0,258.0 126.0,578.0 698.5,578.0 698.5,277.2 610.5,277.2" fill="none" stroke="#cf222e" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.5" cy="277.2" r="4.5" fill="#cf222e" stroke="#fff" stroke-width="1.5"/>
+<polyline points="92.0,258.0 92.0,596.0 716.5,596.0 716.5,254.4 610.5,254.4" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="92.0,258.0 92.0,596.0 716.5,596.0 716.5,254.4 610.5,254.4" fill="none" stroke="#24292f" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.5" cy="254.4" r="4.5" fill="#24292f" stroke="#fff" stroke-width="1.5"/>
+<rect x="314" y="238.4" width="32" height="32" rx="4" fill="#57606a"/>
+<circle cx="330" cy="254.4" r="10" fill="#d0d7de"/>
+<line x1="330" y1="231.5" x2="330" y2="254.4" stroke="#adb5bd" stroke-width="3"/>
+<line x1="330" y1="277.2" x2="330" y2="254.4" stroke="#adb5bd" stroke-width="3"/>
+<polyline points="330.0,231.5 450.5,231.5" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330.0,231.5 450.5,231.5" fill="none" stroke="#24292f" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450.5" cy="231.5" r="4.5" fill="#24292f" stroke="#fff" stroke-width="1.5"/>
+<polyline points="330.0,277.2 450.5,277.2" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330.0,277.2 450.5,277.2" fill="none" stroke="#8250df" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450.5" cy="277.2" r="4.5" fill="#8250df" stroke="#fff" stroke-width="1.5"/>
+<text class="b" x="304.0" y="250.4" text-anchor="end" >shortcut</text>
+<text class="b" x="304.0" y="266.4" text-anchor="end" >button</text>
+<rect x="760" y="300" width="210" height="56" rx="9" fill="#2f6f4f"/>
+<rect x="760" y="300" width="22" height="56" rx="9" fill="#24563d"/>
+<rect x="970.0" y="317.0" width="6" height="22" rx="2" fill="#adb5bd"/>
+<text class="on big" x="771.0" y="335.0" text-anchor="middle" >−</text>
+<text class="on big" x="952.0" y="335.0" text-anchor="middle" >+</text>
+<text class="on" x="865.0" y="333.0" text-anchor="middle" >18650 (protected)</text>
+<rect x="666" y="194.6" width="48" height="28" rx="4" fill="#57606a"/>
+<rect x="686" y="186.6" width="12" height="12" rx="2" fill="#d0d7de"/>
+<text class="b" x="690.0" y="178.6" text-anchor="middle" >slide switch</text>
+<polyline points="666.0,208.6 610.5,208.6" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="666.0,208.6 610.5,208.6" fill="none" stroke="#e16f24" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.5" cy="208.6" r="4.5" fill="#e16f24" stroke="#fff" stroke-width="1.5"/>
+<polyline points="976.0,328.0 1000.0,328.0 1000.0,208.6 714.0,208.6" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="976.0,328.0 1000.0,328.0 1000.0,208.6 714.0,208.6" fill="none" stroke="#e16f24" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="760.0,328.0 730.0,328.0 730.0,231.5 610.5,231.5" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="760.0,328.0 730.0,328.0 730.0,231.5 610.5,231.5" fill="none" stroke="#24292f" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.5" cy="231.5" r="4.5" fill="#24292f" stroke="#fff" stroke-width="1.5"/>
+<line x1="40" y1="650" x2="66" y2="650" stroke="#24292f" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="74.0" y="654.0" text-anchor="start" >GND</text>
+<line x1="116.7" y1="650" x2="142.7" y2="650" stroke="#cf222e" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="150.7" y="654.0" text-anchor="start" >3V3 (encoder +)</text>
+<line x1="276.2" y1="650" x2="302.2" y2="650" stroke="#0969da" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="310.2" y="654.0" text-anchor="start" >CLK → GPIO3</text>
+<line x1="408.1" y1="650" x2="434.1" y2="650" stroke="#1a7f37" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="442.1" y="654.0" text-anchor="start" >DT → GPIO7</text>
+<line x1="533.1" y1="650" x2="559.1" y2="650" stroke="#bf8700" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="567.1" y="654.0" text-anchor="start" >SW → GPIO4</text>
+<line x1="658.1" y1="650" x2="684.1" y2="650" stroke="#8250df" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="692.1" y="654.0" text-anchor="start" >shortcut → GPIO17</text>
+<line x1="831.4000000000001" y1="650" x2="857.4000000000001" y2="650" stroke="#e16f24" stroke-width="4" stroke-linecap="round"/>
+<text class="s2" x="865.4" y="654.0" text-anchor="start" >battery + → VBAT</text>
+<text class="warn" x="40.0" y="684.0" text-anchor="start" >Encoder + goes to 3V3 only, never VBUS or VBAT. Battery + goes to VBAT only, never 3V3 or VBUS: check polarity first.</text>
+<text class="s2" x="40.0" y="704.0" text-anchor="start" >Pins 3 and 4 are the microSD card's lines: no card while the encoder is wired. The switch only cuts the battery; USB still powers the board.</text>
+<text class="t" x="40.0" y="52.0" text-anchor="start" >Panel wiring</text>
+<text class="s2" x="40.0" y="74.0" text-anchor="start" >Back of the board (component side), USB-C at the top. Greyed pins are free.</text>
+</svg>

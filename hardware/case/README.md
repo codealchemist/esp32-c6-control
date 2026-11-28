@@ -100,6 +100,11 @@ the board, encoder and cell. Use it to check the fit before printing.
 
 ### Battery wiring
 
+The full picture, with the encoder and the shortcut button too, is in the
+[wiring guide](../../docs/WIRING_ROTARY_ENCODER.md):
+
+![Panel wiring](../../docs/images/wiring.png)
+
 ```
  18650 (+) ──── switch ──── VBAT  (board header, top of the right row)
  18650 (−) ──────────────── GND   (board header)

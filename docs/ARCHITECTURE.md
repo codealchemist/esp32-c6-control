@@ -282,6 +282,16 @@ provisioned to NVS separately, never stored in the JSON config alongside
   `switch` tiles are dimmed and a tap just shows the red cross (nothing is
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
+- **Broker discovery.** The broker address saved at provisioning is an IP,
+  which changes when the router gives the Core's machine a new one. The Core
+  advertises its broker over mDNS as `_nodrige-mqtt._tcp`. When the panel
+  can't reach its saved broker for 20 s with Wi-Fi up, it looks that service
+  up (in the background, again every 60 s while still offline). If a broker
+  answers at another address with the same TLS setting, the panel starts a
+  fresh MQTT client there and, once logged in, saves the new address in NVS
+  for the next boot. No re-provisioning. The lookup trusts whoever answers on
+  the network (see §8); MQTT over TLS with a pinned Core certificate is the
+  fix for that. Code: `poc/src/net.cpp` (`discoveryPoll`).
 - **Weather (`"weather"` action).** A page set like Device details: Now
   (conditions, temperature, feels-like, humidity, wind, rain), UV (now and
   today's max, coloured on the WHO scale, with a tip), 3 days (icon, high/low,

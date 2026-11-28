@@ -628,6 +628,14 @@ void provisioningForceReset() {
   prefs.end();
 }
 
+void provisioningSaveBroker(const String &host, uint16_t port) {
+  Preferences prefs;
+  prefs.begin(kPrefsNamespace, false);
+  prefs.putString("mqttHost", host);
+  prefs.putUShort("mqttPort", port);
+  prefs.end();
+}
+
 MqttProvisionedConfig provisioningLoadStoredMqttConfig() {
   MqttProvisionedConfig cfg;
   Preferences prefs;

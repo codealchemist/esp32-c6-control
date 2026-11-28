@@ -417,6 +417,17 @@ void showStatusScreen(const String &summary) {
 void appPump() {
   displayTick();
   netWifiPoll();
+  {
+    // The broker moved (found by mDNS) and the panel is logged in there:
+    // remember it, so the next boot goes straight to it.
+    String host;
+    uint16_t port = 0;
+    if (netMqttTakeMovedBroker(host, port)) {
+      provisioningSaveBroker(host, port);
+      gBrokerHost = host;
+      Serial.println("[MQTT] saved the new broker address " + host + ":" + String(port));
+    }
+  }
   phoneHidPoll();
   serialCommandPoll();
   if (gOnline) {

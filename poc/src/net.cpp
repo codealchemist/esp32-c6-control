@@ -1,6 +1,7 @@
 #include "net.h"
 
 #include <WiFi.h>
+#include <mdns.h>
 #include <mqtt_client.h>
 
 namespace {
@@ -103,6 +104,9 @@ namespace {
 esp_mqtt_client_handle_t gClient = nullptr;
 
 volatile bool gMqttConnected = false;  // current link state, tracks reconnects
+// When the link last went down (or the client started); 0 while connected.
+// Drives broker discovery (netMqttTakeMovedBroker).
+volatile uint32_t gOfflineSince = 0;
 volatile bool gMqttError = false;
 volatile bool gMqttEchoReceived = false;
 String gEchoTopic;
@@ -151,6 +155,7 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
   switch (static_cast<esp_mqtt_event_id_t>(event_id)) {
     case MQTT_EVENT_CONNECTED:
       gMqttConnected = true;
+      gOfflineSince = 0;
       // Subscriptions do not survive a reconnect on a clean session, so
       // (re)issue them on every CONNECTED, not just the first.
       if (gEchoTopic.length() > 0) esp_mqtt_client_subscribe(event->client, gEchoTopic.c_str(), 1);
@@ -174,6 +179,7 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
     case MQTT_EVENT_DISCONNECTED:
       if (gMqttConnected) Serial.println("[MQTT] disconnected - reconnecting in the background");
       gMqttConnected = false;
+      if (!gOfflineSince) gOfflineSince = millis() | 1;
       break;
     case MQTT_EVENT_ERROR:
       gMqttError = true;
@@ -236,7 +242,135 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
 
 } // namespace
 
+// --- Broker discovery (mDNS), see net.h -----------------------------------------
+namespace {
+constexpr const char *kDiscoverService = "_nodrige-mqtt";
+constexpr uint32_t kDiscoverAfterMs = 20000;  // offline this long, then look
+constexpr uint32_t kDiscoverEveryMs = 60000;  // and again this often
+constexpr uint32_t kDiscoverQueryMs = 3000;   // how long one lookup listens
+
+String gBrokerHost;  // where the client is pointed now
+uint16_t gBrokerPort = 0;
+bool gBrokerTls = false;
+// What netMqttBegin() was given, to start the client again at a new address.
+String gBeginClientId, gBeginUser, gBeginPass;
+DeviceTopics gBeginTopics;
+// A broker found by mDNS, to switch to from the app task (not mid-poll).
+String gSwitchHost;
+uint16_t gSwitchPort = 0;
+uint32_t gLastDiscovery = 0;
+bool gMdnsReady = false;
+mdns_search_once_t *gSearch = nullptr;
+bool gMovePending = false;  // pointed at a discovered broker, not logged in yet
+bool gMoveReady = false;    // logged in there: hand it to the app once
+
+void netDiscoveryReset(const String &host, uint16_t port, bool tls) {
+  gBrokerHost = host;
+  gBrokerPort = port;
+  gBrokerTls = tls;
+  gLastDiscovery = 0;
+  gMovePending = false;
+  gMoveReady = false;
+}
+
+// Picks the first answer with an IPv4 address and the same TLS setting.
+bool pickBroker(mdns_result_t *r, String &host, uint16_t &port) {
+  for (; r; r = r->next) {
+    bool tls = false;
+    for (size_t i = 0; i < r->txt_count; i++) {
+      if (r->txt[i].key && strcmp(r->txt[i].key, "tls") == 0 && r->txt[i].value) {
+        tls = strcmp(r->txt[i].value, "1") == 0;
+      }
+    }
+    if (tls != gBrokerTls || !r->port) continue;
+    for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
+      if (a->addr.type != ESP_IPADDR_TYPE_V4) continue;
+      char ip[16];
+      snprintf(ip, sizeof(ip), IPSTR, IP2STR(&a->addr.u_addr.ip4));
+      host = ip;
+      port = r->port;
+      return true;
+    }
+  }
+  return false;
+}
+
+void discoveryPoll() {
+  if (!gClient) return;
+  if (gSearch) {
+    mdns_result_t *results = nullptr;
+    if (!mdns_query_async_get_results(gSearch, 0, &results, nullptr)) return;  // still listening
+    mdns_query_async_delete(gSearch);
+    gSearch = nullptr;
+    String host;
+    uint16_t port = 0;
+    const bool found = pickBroker(results, host, port);
+    if (results) mdns_query_results_free(results);
+    if (!found) {
+      Serial.println("[MQTT] no nodrige broker answered on the network (mDNS) - trying again in 60 s");
+    } else if (host == gBrokerHost && port == gBrokerPort) {
+      Serial.println("[MQTT] the network says the broker is still at " + host + " - waiting for it");
+    } else if (!gMqttConnected) {
+      Serial.println("[MQTT] broker found at " + host + ":" + String(port) + " (was " + gBrokerHost + ":" +
+                     String(gBrokerPort) + ") - switching");
+      // Changing the URI of the running client crashed it mid-reconnect, so
+      // start a fresh one there instead (below, outside the lookup).
+      gSwitchHost = host;
+      gSwitchPort = port;
+    }
+    return;
+  }
+  if (gSwitchPort) {
+    const String host = gSwitchHost;
+    const uint16_t port = gSwitchPort;
+    const String id = gBeginClientId, user = gBeginUser, pass = gBeginPass;
+    const DeviceTopics topics = gBeginTopics;
+    gSwitchHost = "";
+    gSwitchPort = 0;
+    if (netMqttBegin(host, port, gBrokerTls, id, user, pass, topics)) {
+      gMovePending = true;  // saved once it logs in there
+    } else {
+      Serial.println("[MQTT] couldn't start the client for " + host);
+    }
+    return;
+  }
+  if (gMqttConnected) {
+    if (gMovePending) {
+      gMovePending = false;
+      gMoveReady = true;
+    }
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) return;
+  const uint32_t now = millis();
+  const uint32_t since = gOfflineSince;
+  if (!since || now - since < kDiscoverAfterMs) return;
+  if (gLastDiscovery && now - gLastDiscovery < kDiscoverEveryMs) return;
+  gLastDiscovery = now;
+  if (!gMdnsReady) {
+    const esp_err_t err = mdns_init();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+      Serial.printf("[MQTT] mDNS unavailable (%s) - can't look for the broker\n", esp_err_to_name(err));
+      return;
+    }
+    gMdnsReady = true;
+  }
+  gSearch = mdns_query_async_new(nullptr, kDiscoverService, "_tcp", MDNS_TYPE_PTR, kDiscoverQueryMs, 4, nullptr);
+  if (gSearch) {
+    Serial.println("[MQTT] broker not reachable at " + gBrokerHost + ":" + String(gBrokerPort) +
+                   " - looking for it on the network (mDNS)");
+  }
+}
+} // namespace
+
 void netMqttStop() {
+  if (gSearch) {  // a lookup for this client's broker: no longer wanted
+    mdns_query_async_delete(gSearch);
+    gSearch = nullptr;
+  }
+  gOfflineSince = 0;
+  gMovePending = false;
+  gSwitchPort = 0;
   if (gClient) {
     // Stopping a client that is mid-reconnect (broker unreachable) blocks
     // until its task notices — ~5s, which is the loop watchdog's limit, so
@@ -337,6 +471,14 @@ MqttResult netConnectMqttAndTestEcho(const String &host, uint16_t port, bool use
   return result;
 }
 
+bool netMqttTakeMovedBroker(String &host, uint16_t &port) {
+  if (!gMoveReady) return false;
+  gMoveReady = false;
+  host = gBrokerHost;
+  port = gBrokerPort;
+  return true;
+}
+
 bool netMqttBegin(const String &host, uint16_t port, bool useTls, const String &clientId,
                   const String &username, const String &password, const DeviceTopics &t) {
   // Never two clients at once — see net.h.
@@ -384,8 +526,14 @@ bool netMqttBegin(const String &host, uint16_t port, bool useTls, const String &
   esp_mqtt_client_handle_t client = esp_mqtt_client_init(&cfg);
   if (!client) return false;
   esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, mqttEventHandler, nullptr);
+  gOfflineSince = millis() | 1;
   esp_mqtt_client_start(client);
   gClient = client;
+  netDiscoveryReset(host, port, useTls);
+  gBeginClientId = clientId;
+  gBeginUser = username;
+  gBeginPass = password;
+  gBeginTopics = t;
   Serial.println("[MQTT] client started for " + uri + " (connects/reconnects in the background)");
   return true;
 }
@@ -409,6 +557,7 @@ void netWifiKeepConnected(const String &ssid, const String &password) {
 }
 
 void netWifiPoll() {
+  discoveryPoll();
   if (gWifiSsid.length() == 0) return;
   const bool connected = WiFi.status() == WL_CONNECTED;
   if (connected != gWifiWasConnected) {

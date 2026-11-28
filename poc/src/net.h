@@ -96,5 +96,18 @@ bool netMqttPublishDiag(DiagTopic topic, const char *payload, size_t len);
 
 bool netMqttIsConnected();
 
+// Broker discovery (mDNS). The Core advertises its broker as
+// "_nodrige-mqtt._tcp" (nodrige core-server-poc src/connectivity/discovery.js).
+// While the client can't reach its broker for 20 s with Wi-Fi up, the panel
+// looks that service up (again every 60 s while still offline; the lookup
+// runs in the background). If a broker answers at another address, the
+// client is pointed there and keeps reconnecting by itself. Runs from
+// netWifiPoll(). The saved address is always tried first: discovery is
+// only the fallback for when it stops answering (a new IP from the router).
+//
+// True once, with the new address, after the client has logged in there,
+// so the caller can save it for the next boot.
+bool netMqttTakeMovedBroker(String &host, uint16_t &port);
+
 // Stops and destroys the client, if any. Safe to call when none exists.
 void netMqttStop();

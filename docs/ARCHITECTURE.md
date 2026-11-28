@@ -28,15 +28,21 @@ over a local **MQTT broker** rather than HTTP. The device:
 - On first boot (or after a factory reset) has no Wi-Fi or MQTT broker
   details yet, and acquires them via a **BLE provisioning** flow (§11).
 
-## 2. Hardware assumptions (confirm before locking HAL)
+## 2. Hardware
 
-| Item    | Assumption                                                                 | Notes                                                                                                     |
-| ------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| MCU     | ESP32-C6 (single-core RISC-V, Wi-Fi 6, no PSRAM by default on most boards) | Confirm PSRAM presence — affects LVGL buffer sizing                                                       |
-| Display | 172×320, SPI, **ST7789** (confirmed) — Waveshare ESP32-C6-LCD-1.47 | Confirmed from Waveshare's own example firmware (`Display_ST7789.cpp/.h` in [VolosR/waveshareBoards](https://github.com/VolosR/waveshareBoards/tree/main/C6example)). SPI pins from that same source: MISO=GPIO5, MOSI=GPIO6, SCLK=GPIO7, CS=GPIO14, DC=GPIO15, RST=GPIO21, Backlight=GPIO22, up to 80MHz — goes straight into `hal/board_pins.h` |
-| Input   | 1 push-button (Back/Home) + 1 **KY-040** incremental rotary encoder w/ integrated push-button (confirmed) | KY-040 needs 2 GPIOs (CLK/DT quadrature) + 1 for its push-button, plus 1 for the dedicated button — 4 GPIOs total; mechanical contacts need debouncing (`input/encoder_driver.cpp`, `input/button_driver.cpp`). Exact pin numbers TBD in `hal/board_pins.h` |
-| Storage | Onboard flash only, LittleFS partition                                     | No SD card assumed                                                                                        |
-| Power   | Wall/USB powered, always-on Wi-Fi                                          | If battery-powered later, add a power-management module — out of scope for v1                             |
+The panel runs on the **Waveshare ESP32-C6-Touch-LCD-1.47**. Full specs,
+dimension drawings and the 18650 cell are in
+[`hardware/case/SPECS.md`](../hardware/case/SPECS.md); every pin is in
+[`poc/src/pins.h`](../poc/src/pins.h).
+
+| Item    | What it is | Notes |
+| ------- | ---------- | ----- |
+| MCU     | ESP32-C6FH8: RISC-V, Wi-Fi 6, Bluetooth 5 LE, 8 MB flash, no PSRAM | LVGL draws from internal RAM |
+| Display | 1.47" IPS, 172 × 320, **JD9853** on SPI (SCLK 1, MOSI 2, CS 14, DC 15, RST 22, backlight 23) | Used in landscape (320 × 172). Not the non-touch ESP32-C6-LCD-1.47 (ST7789, other pins) this plan first assumed |
+| Touch   | **AXS5106L** capacitive, I2C (SDA 18, SCL 19, RST 20, INT 21) | Shares the bus with the onboard QMI8658A IMU |
+| Input   | BOOT button (GPIO8) as Back/Home, a **KY-040** rotary encoder with push (CLK 3, DT 7, SW 4) and a shortcut button (GPIO17) | Wiring: [`WIRING_ROTARY_ENCODER.md`](WIRING_ROTARY_ENCODER.md). GPIO3/4 are the microSD's lines, so no card with the encoder fitted |
+| Storage | Onboard flash, LittleFS partition | microSD unused |
+| Power   | USB-C, or one 18650 on `VBAT` (ETA6098 charger, 2 A) | Battery level on GPIO0 through a 1:3 divider. The [case](../hardware/case/README.md) holds the cell |
 
 These are isolated behind a HAL layer (§6.1) specifically so a wrong
 assumption is a one-file fix, not a rearchitecture.
@@ -303,6 +309,16 @@ provisioned to NVS separately, never stored in the JSON config alongside
   The press works from any menu page and also on a dimmed or off screen
   (it wakes it *and* runs); a pill at the bottom shows progress and the
   result.
+- **Confirmation (`"confirm"` field).** On a task, switch or action, the
+  panel asks before running it, however it's run (tap, knob or shortcut
+  button): a Cancel / confirm screen, where Cancel, BOOT or 10 s idle cancels.
+  - `"confirm": true` asks "*label*?" with an OK button.
+  - `"confirm": { "text": "Skip and remove the song\nfrom its playlist?", "yes": "Drop" }`
+    sets the question (up to 80 characters, `\n` breaks the line) and the
+    button (up to 12).
+
+  Folders and players can't have it. Spotify's Skip & drop uses it in the
+  default config.
 - **Task feedback on the tile.** Every `task` runs from its menu tile: any
   adjustable params open their editor first, then the grid returns and a
   small spinner at the tile's top-right shows the reply is pending; it turns
@@ -340,6 +356,18 @@ provisioned to NVS separately, never stored in the JSON config alongside
   (`switch-state` task with the `on` object's `tuyaScene`; the Core reports
   "on" if any light that scene acts on is on) at boot and on screen wake, at
   most once per the "Switch sync" setting (default 10 min; Never = boot only).
+- **`player`** — a media player that takes a whole page, for the Core's
+  `spotify-player` task: `{ "id": "spotify-player", "type": "player",
+  "label": "Player", "player": { "taskId": "spotify-player", "qos": 1 } }`.
+  Paging puts it on a page of its own (other items still go two to a page).
+  It shows the song (scrolling when long), artist and device, a progress bar
+  with elapsed and total time, and previous / play-pause / next buttons. The
+  knob's push plays or pauses. It sends the task with `payload.cmd`
+  (`state`, `toggle`, `next`, `prev`) and reads the reply's player state;
+  while the page is open it asks for the state every 5 s and when the song
+  should have ended, and moves the progress bar locally in between. A press
+  changes the play button at once, then the reply confirms it. No `shortcut`
+  or `confirm`.
 - **`folder`** — has `children`, another array of nodes, rendered as its own
   carousel level when entered. Supports arbitrary nesting depth.
 - **`folder` with `binding`** — instead of static `children`, the folder's
@@ -373,6 +401,24 @@ provisioned to NVS separately, never stored in the JSON config alongside
   button or encoder input turns it back on and is otherwise ignored).
   Handled by
   `app/system_actions.cpp/.h` (POC: `menu.cpp`, `phone_hid.cpp`).
+
+- **Device details.** Tapping the home header (where it says Online) opens
+  three swipeable pages: Connection (Wi-Fi, IP, signal, MQTT, Core), Device
+  (chip, free RAM, uptime, battery, firmware) and Restart, whose button
+  asks first and then restarts the panel. They close after 30 s idle.
+- **Diagnostics over MQTT** (`poc/src/diag.cpp`), for the web console. All
+  arrive as commands on `cmd`:
+  - `telemetry`: the panel publishes `devices/<id>/telemetry` every 30 s while
+    online, and every 2 s for `seconds` (default 120, at most 600) after this
+    command. It holds uptime, CPU load, memory, Wi-Fi, battery and chip
+    temperature.
+  - `log_stream` `{ seconds, backlog }`: streams the serial log to
+    `devices/<id>/log` for `seconds` (0 stops), starting with what's still in
+    the ring buffer. The console's Logs page renews it every minute.
+  - `reboot`: restarts the panel (the console's Restart button).
+  - `shell` `{ line }`: runs `help`, `stats`, `tasks`, `wifi`,
+    `keys <chars>` (the serial console's key commands, except the
+    provisioning ones) or `reboot`. Output comes back through the log stream.
 
 #### 5.2.1 Parameter types
 

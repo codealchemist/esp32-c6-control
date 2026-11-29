@@ -620,7 +620,15 @@ int gPhoneStep = kPhoneSteps / 2; // the step last sent for it
 
 int stepFor(int volume) { return (volume * kPhoneSteps + 50) / 100; }
 
-void onPageBack(lv_event_t *) { inputInject(InputEvent::ButtonPressShort); }
+// Back from the screen (the back button, a swipe down) arrives as a BOOT
+// press; this tells the dashboard it was touch, where BOOT means "next page".
+uint32_t gTouchBackAt = 0;
+bool touchBackJustNow() { return gTouchBackAt && millis() - gTouchBackAt < 300; }
+
+void onPageBack(lv_event_t *) {
+  gTouchBackAt = millis();
+  inputInject(InputEvent::ButtonPressShort);
+}
 
 // Header for single-control pages (Volume, Screen dimming): a small back
 // button top-left (sends BOOT's "back") and a grey title beside it.
@@ -1177,6 +1185,8 @@ void shortcutPickerScreen(const String &title);  // Shortcut button section, bel
 void weatherScreen();                            // Weather section, below
 void dashboardScreen(bool asHome);               // Dashboard section, below
 bool dashboardDue();
+bool dashboardMode();
+extern bool gDashboardEnter;
 
 // --- Local actions (§5.2) -------------------------------------------------------
 
@@ -2183,7 +2193,10 @@ void onGesture(lv_event_t *) {
   gGestured = true;
   if (dir == LV_DIR_LEFT) inputInject(InputEvent::EncoderCW);         // next page
   else if (dir == LV_DIR_RIGHT) inputInject(InputEvent::EncoderCCW);  // previous page
-  else if (dir == LV_DIR_BOTTOM) inputInject(InputEvent::ButtonPressShort);  // back
+  else if (dir == LV_DIR_BOTTOM) {  // back
+    gTouchBackAt = millis();
+    inputInject(InputEvent::ButtonPressShort);
+  }
   else return;
   lv_indev_wait_release(lv_indev_active());
 }
@@ -2772,6 +2785,10 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
       case InputEvent::ButtonPressShort:
       case InputEvent::ButtonPressLong:
         if (!root) return;
+        if (dashboardMode() && !touchBackJustNow()) {
+          gDashboardEnter = true;  // BOOT on the menu: back to the dashboard
+          break;
+        }
         if (page != 0) anim = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT;
         page = 0;  // home: back = first page
         selected = -1;
@@ -2820,9 +2837,11 @@ void openNode(JsonObjectConst node, const String &path) {
 // if it's older than refreshMinutes, and while a single page stays up.
 //
 // Two ways in: the "dashboard" action (back closes it), or dashboard mode, a
-// per-device setting from the console: the panel then boots into it and
-// returns to it after 30 s without input; BOOT / back opens the menu.
-// The screen stays on while it runs. The encoder (or a swipe) steps pages.
+// config setting ("enabled"): the panel then boots into it and returns to it
+// after 30 s without input. BOOT steps to the next page; holding BOOT opens
+// the menu (or closes it), as do back and a swipe down; BOOT on the menu
+// goes back to the dashboard. The encoder (or a swipe) steps pages too.
+// "autoRotate": false leaves page changes to those. The screen stays on.
 
 bool gDashboardEnter = false;            // dashboard mode: enter at the next chance
 bool gDashHideHeader = false;           // this dashboard's hideHeader
@@ -2996,9 +3015,10 @@ void dashboardScreen(bool asHome) {
   }
   const uint32_t refreshMs = (uint32_t)(dash["refreshMinutes"] | 10) * 60000UL;
   gDashHideHeader = dash["hideHeader"] | false;
+  const bool autoRotate = dash["autoRotate"] | true;  // false: pages change by BOOT / knob / swipe only
   const int n = pages.size();
-  Serial.printf("[Dashboard] %d page(s), refresh every %u min%s\n", n, (unsigned)(refreshMs / 60000),
-                asHome ? " (dashboard mode: BOOT opens the menu)" : "");
+  Serial.printf("[Dashboard] %d page(s), %s, refresh every %u min; BOOT: next page, hold: %s\n", n,
+                autoRotate ? "rotating" : "manual", (unsigned)(refreshMs / 60000), asHome ? "the menu" : "close");
 
   // Screen stays on while the dashboard runs.
   displayNoteActivity();
@@ -3030,16 +3050,19 @@ void dashboardScreen(bool asHome) {
       gWxTappedAlert = -1;
       if (gPlayerUi.song) playerCommand(findNode(configMenu(), pg["item"] | ""), gPlayerCmd ? gPlayerCmd : "toggle");
       gPlayerCmd = nullptr;
+    } else if (ev == InputEvent::ButtonPressShort && !touchBackJustNow()) {
+      if (n > 1) step(1);  // BOOT: next page (with or without auto-rotation)
+      Serial.printf("[Dashboard] BOOT: page %d/%d\n", i + 1, n);
     } else if (ev == InputEvent::ShortcutPress) {
       inputInject(ev);
       break;
     } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
-      break;  // BOOT / back / swipe down: the menu (or wherever it was opened from)
+      break;  // BOOT held, back, swipe down: the menu (or wherever it was opened from)
     }
 
-    // Next page when this one's time is up.
+    // Next page when this one's time is up (unless rotation is manual).
     const uint32_t secs = pg["seconds"] | kDashboardDefaultSeconds;
-    if (n > 1 && millis() - shownAt >= secs * 1000UL) step(1);
+    if (autoRotate && n > 1 && millis() - shownAt >= secs * 1000UL) step(1);
 
     // Live data on the page that's up.
     if (show == "weather") {

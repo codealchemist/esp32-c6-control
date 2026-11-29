@@ -292,7 +292,7 @@ struct Validator {
     if (pages.isNull() || pages.size() < 1 || pages.size() > kDashboardMaxPages) {
       return error("dashboard", "pages must list 1 to " + String(kDashboardMaxPages) + " pages");
     }
-    for (const char *flag : {"enabled", "hideHeader"}) {
+    for (const char *flag : {"enabled", "hideHeader", "autoRotate"}) {
       if (!d[flag].isNull() && !d[flag].is<bool>()) error("dashboard", String(flag) + " must be true or false");
     }
     const int refresh = d["refreshMinutes"] | 10;

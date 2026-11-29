@@ -582,6 +582,7 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
   "enabled": true,
   "refreshMinutes": 10,
   "hideHeader": true,
+  "autoRotate": true,
   "pages": [
     { "show": "weather", "page": "overview", "seconds": 20 },
     { "show": "weather", "page": "uv", "seconds": 10 },
@@ -602,11 +603,16 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
   `refreshMinutes` (1-120, default 10), and on that schedule while a single
   page stays up. New weather alerts still pop up at once.
 - **Two ways in.** **Dashboard mode**, `"enabled": true`: the config is a
-  dashboard. The panel boots into it, BOOT opens the menu, and after 30 s
-  without input it's back on the dashboard. Without `enabled`, a
-  `"dashboard"` action item opens the pages from the menu (back, BOOT or
-  swipe down closes them; the knob or a swipe steps pages; pushing the knob
-  on the player plays / pauses), which suits touch and knob panels.
+  dashboard. The panel boots into it, and after 30 s without input on the
+  menu it's back on the dashboard. Without `enabled`, a `"dashboard"` action
+  item opens the pages from the menu, which suits touch and knob panels.
+- **Buttons.** In the dashboard, **BOOT** shows the next page and **holding
+  BOOT** opens the menu (dashboard mode) or closes it (menu item); back and a
+  swipe down close it too, and the knob or a swipe left / right steps pages
+  (pushing the knob on the player plays / pauses). On the menu of a
+  dashboard-mode panel, BOOT goes straight back to the dashboard.
+- **`autoRotate`** (default true): each page for its `seconds`. `false`
+  leaves page changes to BOOT, the knob and swipes.
 - **`hideHeader`** (default false): no title bar (back button, title, page
   dots). Each page's content is centred on the full 172 px height instead;
   an alert strip stays at the bottom.

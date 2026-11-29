@@ -168,6 +168,20 @@ struct Validator {
       }
     }
 
+    // Knob page options (menu.cpp KnobPage): Volume, the timeout settings
+    // and "level" items. Booleans, default true.
+    for (const char *opt : {"stayOpen", "knobWakesScreen"}) {
+      JsonVariantConst v = n[opt];
+      if (v.isNull()) continue;
+      const String action = n["action"] | "";
+      const bool knobPage = type == "level" ||
+                            (type == "action" && (action == "volume" || action == "phoneVolume" ||
+                                                  action == "screenDim" || action == "screenOff" ||
+                                                  action == "switchSync"));
+      if (!knobPage) error(where, String(opt) + " is only for knob pages (level items, volume and the timeout settings)");
+      else if (!v.is<bool>()) error(where, String(opt) + " must be true or false");
+    }
+
     String detail;
     if (type == "task") {
       s.tasks++;

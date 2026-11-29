@@ -134,6 +134,9 @@ void inputInject(InputEvent ev) {
 
 static InputEvent inputPollRaw();
 
+static bool gKnobWakes = true;
+void inputSetKnobWakesScreen(bool wakes) { gKnobWakes = wakes; }
+
 // Every input restarts the auto-dim timer; one that wakes a dimmed screen is
 // consumed by the wake (display.h).
 InputEvent inputPoll() {
@@ -143,6 +146,11 @@ InputEvent inputPoll() {
   // screen would look like it didn't work.
   if (ev == InputEvent::ShortcutPress) {
     displayNoteActivity();
+    return ev;
+  }
+  // A knob page with "knobWakesScreen": false: turns act while the screen
+  // stays dimmed or off, and don't restart its idle timer either.
+  if (!gKnobWakes && (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) && displayIsDimmed()) {
     return ev;
   }
   if (ev != InputEvent::None && displayNoteActivity()) return InputEvent::None;

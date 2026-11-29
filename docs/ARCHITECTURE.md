@@ -400,10 +400,25 @@ provisioned to NVS separately, never stored in the JSON config alongside
   knob detent moves it by `step`, and it's sent once the knob rests for
   400 ms (one request per move, since the Core may be calling a slow cloud
   API). Replies carry `level` and a `message`, shown under the slider ("5
-  lights at 40%", "No lights on"). Back, BOOT or a push closes it, as does
-  15 s idle. Its tile dims while the Core is unreachable. No `shortcut` or
+  lights at 40%", "No lights on"). It's a knob page (see Knob pages below).
+  Its tile dims while the Core is unreachable. No `shortcut` or
   `confirm`. The default menu's **Brightness**, right after Lights, sets the
   brightness of the lights that are on.
+- **Knob pages.** Volume, the timeout settings (Screen dimming, Screen off,
+  Switch sync) and `level` items open a page the knob controls. Two options
+  on their menu item set how it behaves:
+  - `"stayOpen"` (default `true`): the page has no idle timeout and stays
+    until closed with the back arrow, BOOT, a knob push, a swipe right or the
+    shortcut button. `false` closes it after 15 s without input.
+  - `"knobWakesScreen"` (default `true`): a knob turn on a dimmed or off
+    screen wakes it, and that turn does nothing else. `false` lets knob turns
+    act while the screen stays dark (and doesn't restart its idle timer);
+    touch, BOOT, a push and the shortcut button still wake it.
+
+  `{ "id": "volume", "type": "action", "action": "volume", "label": "Volume",
+  "knobWakesScreen": false }`. The screen dims and turns off on its own
+  schedule meanwhile either way. Any other item with these options is
+  rejected. Code: `KnobPage` in `poc/src/menu.cpp`.
 - **`folder`** — has `children`, another array of nodes, rendered as its own
   carousel level when entered. Supports arbitrary nesting depth.
 - **`folder` with `binding`** — instead of static `children`, the folder's
@@ -424,7 +439,8 @@ provisioned to NVS separately, never stored in the JSON config alongside
   GATT rather than AVRCP, and the phone never reports its level, so that
   value is an estimate; for the computer it sends the Core's `player-volume`
   task, which sets and reports the real 0-100 output level of the machine
-  the Core runs on. `"phoneVolume"` is accepted as an older name), and
+  the Core runs on. It's a knob page; see Knob pages below.
+  `"phoneVolume"` is accepted as an older name), and
   `"screenDim"` (how long without input before the backlight dims — Never,
   10 s … 10 min, default 30 s; an on-device setting kept in NVS, not in the
   config; the touch that wakes a dimmed screen does nothing else),

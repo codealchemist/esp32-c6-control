@@ -29,6 +29,11 @@ InputEvent inputPoll();
 // touch buttons drive the same flow as the encoder/button. Next inputPoll()
 // returns it ahead of hardware events. Call from the app task only (LVGL
 // event callbacks run there).
+// While false, knob turns on a dimmed or off screen act without waking it
+// (a page's "knobWakesScreen": false); every other input still wakes it.
+// Pages set it on open and back to true on close.
+void inputSetKnobWakesScreen(bool wakes);
+
 void inputInject(InputEvent ev);
 
 // True if the dedicated button is held down right now — sampled once at

@@ -607,7 +607,8 @@ bool pollSwitchSync() {
 // One control: a full-width slider, 0-100, with the value in large type
 // above it. Drag it (or tap anywhere along it) and every phone volume step
 // crossed sends one volume key press over BLE HID. A small back button sits
-// top-left; BOOT also closes. The phone never reports its level, so the
+// top-left; BOOT, a knob push or a swipe right also close it. Stays open
+// until closed unless the item says otherwise (KnobPage, below). The phone never reports its level, so the
 // value is an estimate that starts mid-way and drifts if the phone's own
 // buttons are used.
 
@@ -761,7 +762,34 @@ void showHint(const String &text) {
   lv_obj_remove_flag(gVol.hint, LV_OBJ_FLAG_HIDDEN);
 }
 
-void volumeScreen(const String &label) {
+// --- Knob pages: Volume, Brightness ("level" items), the timeout settings -----
+//
+// Two per-item options in the config (config_store checks them):
+//   "stayOpen"         default true: no idle timeout, the page stays until
+//                      it's closed (back arrow, BOOT, push, swipe right,
+//                      shortcut button). false: closes after 15 s idle.
+//   "knobWakesScreen"  default true. false: on a dimmed or off screen, knob
+//                      turns still act but don't wake it; anything else
+//                      (touch, BOOT, a push, the shortcut) wakes it as usual.
+struct KnobPage {
+  bool stayOpen = true;
+  // Holds "knobWakesScreen" for as long as the page is open.
+  explicit KnobPage(JsonObjectConst n) : stayOpen(n["stayOpen"] | true) {
+    inputSetKnobWakesScreen(n["knobWakesScreen"] | true);
+  }
+  ~KnobPage() { inputSetKnobWakesScreen(true); }
+  KnobPage(const KnobPage &) = delete;
+  KnobPage &operator=(const KnobPage &) = delete;
+  // True when the page should close itself for being idle.
+  bool idle(uint32_t lastActivity) const {
+    return !stayOpen && millis() - lastActivity >= kVolumeIdleMs &&
+           lv_display_get_inactive_time(nullptr) >= kVolumeIdleMs;
+  }
+};
+
+void volumeScreen(JsonObjectConst node) {
+  const String label = node["label"] | "Volume";
+  KnobPage page(node);
   lv_obj_t *scr = uiBlankScreen("volume");
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);  // swipe right = back
   takeSwipe();
@@ -865,10 +893,7 @@ void volumeScreen(const String &label) {
       if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
       return;  // back button / BOOT / push
     }
-    if (millis() - lastActivity >= kVolumeIdleMs &&
-        lv_display_get_inactive_time(nullptr) >= kVolumeIdleMs) {
-      return;
-    }
+    if (page.idle(lastActivity)) return;
     delay(5);
   }
 }
@@ -885,7 +910,8 @@ void volumeScreen(const String &label) {
 // per detent: the Core may be calling a slow cloud API). Replies carry
 // { level, message }: the level moves the slider (unless a finger is on it)
 // and the message shows underneath ("5 lights at 40%", "No lights on").
-// Back / BOOT / push close it; so does 15 s without input.
+// Back / BOOT / push close it; it stays open otherwise unless the item's
+// "stayOpen" is false (KnobPage).
 
 constexpr uint32_t kLevelSettleMs = 400;
 
@@ -925,6 +951,7 @@ void onLevelSlider(lv_event_t *e) {
 void onLevelReleased(lv_event_t *) { gLvl.released = true; }
 
 void levelScreen(JsonObjectConst node) {
+  KnobPage page(node);
   const int lo = node["level"]["min"] | 0;
   const int hi = node["level"]["max"] | 100;
   const int step = node["level"]["step"] | 5;
@@ -1023,10 +1050,7 @@ void levelScreen(JsonObjectConst node) {
       if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
       return;  // back button / BOOT / push
     }
-    if (millis() - lastActivity >= kVolumeIdleMs &&
-        lv_display_get_inactive_time(nullptr) >= kVolumeIdleMs) {
-      return;
-    }
+    if (page.idle(lastActivity)) return;
     delay(5);
   }
 }
@@ -1100,7 +1124,8 @@ void onTimeoutSlider(lv_event_t *e) {
   lv_label_set_text(ui->value, timeoutText(sec).c_str());
 }
 
-void timeoutScreen(const TimeoutSetting &t, const String &label) {
+void timeoutScreen(const TimeoutSetting &t, JsonObjectConst node, const String &label) {
+  KnobPage page(node);
   lv_obj_t *scr = uiBlankScreen("timeout-setting");
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);  // swipe right = back
   takeSwipe();
@@ -1137,10 +1162,7 @@ void timeoutScreen(const TimeoutSetting &t, const String &label) {
       Serial.printf("[Settings] %s: %s\n", t.logName, timeoutText(t.get()).c_str());
       return;
     }
-    if (millis() - lastActivity >= kVolumeIdleMs &&
-        lv_display_get_inactive_time(nullptr) >= kVolumeIdleMs) {
-      return;
-    }
+    if (page.idle(lastActivity)) return;
     delay(5);
   }
 }
@@ -1154,17 +1176,17 @@ void runAction(JsonObjectConst node) {
   const String action = node["action"] | "";
   Serial.println("[Menu] action " + action);
   if (action == "volume" || action == "phoneVolume") {
-    volumeScreen(node["label"] | "Volume");
+    volumeScreen(node);
   } else if (action == "screenDim") {
-    timeoutScreen(kDimSetting, node["label"] | "Screen dimming");
+    timeoutScreen(kDimSetting, node, node["label"] | "Screen dimming");
   } else if (action == "screenOff") {
-    timeoutScreen(kOffSetting, node["label"] | "Screen off");
+    timeoutScreen(kOffSetting, node, node["label"] | "Screen off");
   } else if (action == "weather") {
     weatherScreen();
   } else if (action == "shortcut") {
     shortcutPickerScreen(node["label"] | "Shortcut button");
   } else if (action == "switchSync") {
-    timeoutScreen(kSwitchSyncSetting, node["label"] | "Switch sync");
+    timeoutScreen(kSwitchSyncSetting, node, node["label"] | "Switch sync");
   } else if (action == "showAbout") {
     // Free-tier terms: Icons8 and Open-Meteo (CC BY 4.0) need a visible credit.
     notice("about", "About\nIcons by Icons8 - icons8.com\nWeather: Open-Meteo (CC BY 4.0),\nalerts: SMN Argentina",

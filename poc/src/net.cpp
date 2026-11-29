@@ -1,7 +1,9 @@
 #include "net.h"
 
 #include <WiFi.h>
-#include <mdns.h>
+#include <ArduinoJson.h>
+#include <lwip/sockets.h>
+#include <vector>
 #include <mqtt_client.h>
 
 namespace {
@@ -242,12 +244,16 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
 
 } // namespace
 
-// --- Broker discovery (mDNS), see net.h -----------------------------------------
+// --- Broker discovery, see net.h ------------------------------------------------
 namespace {
-constexpr const char *kDiscoverService = "_nodrige-mqtt";
-constexpr uint32_t kDiscoverAfterMs = 20000;  // offline this long, then look
-constexpr uint32_t kDiscoverEveryMs = 60000;  // and again this often
-constexpr uint32_t kDiscoverQueryMs = 3000;   // how long one lookup listens
+constexpr uint16_t kDiscoveryPort = 47883;      // the Core answers here (discovery.js)
+constexpr uint32_t kDiscoverAfterMs = 20000;    // offline this long, then search
+constexpr uint32_t kDiscoverEveryMs = 60000;    // and again this often
+constexpr uint32_t kAskWaitMs = 1500;           // per broadcast
+constexpr int kAskTries = 2;
+constexpr int kScanParallel = 6;                // sockets at once (lwIP has ~16)
+constexpr uint32_t kScanConnectMs = 700;        // per address
+constexpr uint32_t kTryLoginMs = 10000;         // per candidate broker
 
 String gBrokerHost;  // where the client is pointed now
 uint16_t gBrokerPort = 0;
@@ -255,122 +261,327 @@ bool gBrokerTls = false;
 // What netMqttBegin() was given, to start the client again at a new address.
 String gBeginClientId, gBeginUser, gBeginPass;
 DeviceTopics gBeginTopics;
-// A broker found by mDNS, to switch to from the app task (not mid-poll).
-String gSwitchHost;
-uint16_t gSwitchPort = 0;
+
+enum class Disc { Idle, Asking, Scanning, Trying };
+Disc gDisc = Disc::Idle;
 uint32_t gLastDiscovery = 0;
-bool gMdnsReady = false;
-mdns_search_once_t *gSearch = nullptr;
-bool gMovePending = false;  // pointed at a discovered broker, not logged in yet
-bool gMoveReady = false;    // logged in there: hand it to the app once
+bool gSearchNow = false;   // shell "broker find"
+bool gScanOnly = false;    // shell "broker try <host> scan": skip the broadcast
+bool gKeepSearch = false;  // netMqttBegin() from the search itself: keep its state
+bool gMoveReady = false;   // logged in at a found broker: hand it to the app once
+String gOrigHost;          // where the client pointed when the search started
+uint16_t gOrigPort = 0;
+
+int gAskSock = -1;
+int gAskSent = 0;
+uint32_t gAskAt = 0;
+
+struct Probe {
+  int fd = -1;
+  uint32_t ip = 0;  // host byte order
+  uint32_t startedAt = 0;
+};
+Probe gProbes[kScanParallel];
+uint32_t gScanNext = 0, gScanLast = 0, gScanSelf = 0;
+int gScanRefused = 0, gScanTimedOut = 0, gScanNoSocket = 0;
+std::vector<String> gCandidates;  // "host" strings, all on gBrokerPort
+size_t gCandIdx = 0;
+uint16_t gCandPort = 0;
+uint32_t gTryAt = 0;
+
+String ipText(uint32_t hostOrder) {
+  char b[16];
+  snprintf(b, sizeof(b), "%u.%u.%u.%u", (unsigned)(hostOrder >> 24) & 255, (unsigned)(hostOrder >> 16) & 255,
+           (unsigned)(hostOrder >> 8) & 255, (unsigned)hostOrder & 255);
+  return b;
+}
+
+uint32_t hostOrder(const IPAddress &a) {
+  return (uint32_t(a[0]) << 24) | (uint32_t(a[1]) << 16) | (uint32_t(a[2]) << 8) | uint32_t(a[3]);
+}
+
+void closeAsk() {
+  if (gAskSock >= 0) close(gAskSock);
+  gAskSock = -1;
+}
+
+void closeProbes() {
+  for (Probe &p : gProbes) {
+    if (p.fd >= 0) close(p.fd);
+    p = {};
+  }
+}
+
+void discoveryCancel() {
+  closeAsk();
+  closeProbes();
+  gCandidates.clear();
+  gDisc = Disc::Idle;
+}
+
+void restartClientAt(const String &host, uint16_t port) {
+  const String id = gBeginClientId, user = gBeginUser, pass = gBeginPass;
+  const DeviceTopics topics = gBeginTopics;
+  gKeepSearch = true;
+  netMqttBegin(host, port, gBrokerTls, id, user, pass, topics);
+  gKeepSearch = false;
+}
+
+// 1. Ask: broadcast { nodrige: "where" } and take the first answer.
+void sendAsk() {
+  const String id = gBeginClientId.substring(0, 48);
+  const String q = "{\"nodrige\":\"where\",\"v\":1,\"id\":\"" + id + "\"}";
+  sockaddr_in to = {};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(kDiscoveryPort);
+  to.sin_addr.s_addr = htonl(0xFFFFFFFF);
+  sendto(gAskSock, q.c_str(), q.length(), 0, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+  // The subnet's own broadcast too: some routers drop 255.255.255.255.
+  const uint32_t ip = hostOrder(WiFi.localIP()), mask = hostOrder(WiFi.subnetMask());
+  to.sin_addr.s_addr = htonl(ip | ~mask);
+  sendto(gAskSock, q.c_str(), q.length(), 0, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+  gAskSent++;
+  gAskAt = millis();
+}
+
+void startScan();
+
+void startAsk() {
+  gAskSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (gAskSock < 0) {
+    Serial.println("[MQTT] can't open a UDP socket - scanning instead");
+    startScan();
+    return;
+  }
+  int yes = 1;
+  setsockopt(gAskSock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+  fcntl(gAskSock, F_SETFL, fcntl(gAskSock, F_GETFL, 0) | O_NONBLOCK);
+  sockaddr_in any = {};
+  any.sin_family = AF_INET;
+  any.sin_port = 0;
+  any.sin_addr.s_addr = htonl(INADDR_ANY);
+  bind(gAskSock, reinterpret_cast<sockaddr *>(&any), sizeof(any));
+  gAskSent = 0;
+  gDisc = Disc::Asking;
+  Serial.printf("[MQTT] asking the network for the broker (udp %u)\n", kDiscoveryPort);
+  sendAsk();
+}
+
+void beginTrying(uint16_t port);
+
+void pollAsk() {
+  char buf[256];
+  sockaddr_in from = {};
+  socklen_t fromLen = sizeof(from);
+  const int n = recvfrom(gAskSock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr *>(&from), &fromLen);
+  if (n > 0) {
+    buf[n] = 0;
+    JsonDocument a;
+    if (!deserializeJson(a, buf) && String(a["nodrige"] | "") == "here") {
+      const uint16_t port = a["mqtt"]["port"] | 0;
+      const bool tls = a["mqtt"]["tls"] | false;
+      const String host = ipText(ntohl(from.sin_addr.s_addr));
+      if (port && tls == gBrokerTls) {
+        Serial.println("[MQTT] " + host + " answered: broker on port " + String(port));
+        closeAsk();
+        gCandidates = {host};
+        beginTrying(port);
+        return;
+      }
+    }
+  }
+  if (millis() - gAskAt < kAskWaitMs) return;
+  if (gAskSent < kAskTries) {
+    sendAsk();
+    return;
+  }
+  closeAsk();
+  Serial.println("[MQTT] nobody answered - scanning the network for the broker's port");
+  startScan();
+}
+
+// 2. Scan: a quick TCP connect to the broker's port on every address of the
+// subnet (a /24 at most), a few at a time. Whatever accepts is a candidate.
+void startScan() {
+  const uint32_t ip = hostOrder(WiFi.localIP());
+  uint32_t mask = hostOrder(WiFi.subnetMask());
+  if (mask < 0xFFFFFF00) mask = 0xFFFFFF00;  // wider subnets: just our /24
+  const uint32_t net = ip & mask;
+  gScanNext = net + 1;
+  gScanLast = (net | ~mask) - 1;
+  gScanSelf = ip;
+  gCandidates.clear();
+  closeProbes();
+  gScanRefused = gScanTimedOut = gScanNoSocket = 0;
+  gDisc = Disc::Scanning;
+  Serial.println("[MQTT] scanning " + ipText(gScanNext) + " - " + ipText(gScanLast) + " for port " +
+                 String(gBrokerPort));
+}
+
+// Done when the connect finished (open, or refused) or timed out.
+bool probeDone(Probe &p, bool &open) {
+  fd_set w, e;
+  FD_ZERO(&w);
+  FD_ZERO(&e);
+  FD_SET(p.fd, &w);
+  FD_SET(p.fd, &e);
+  timeval tv = {0, 0};
+  if (select(p.fd + 1, nullptr, &w, &e, &tv) > 0) {
+    int err = 0;
+    socklen_t len = sizeof(err);
+    getsockopt(p.fd, SOL_SOCKET, SO_ERROR, &err, &len);
+    open = err == 0;
+    if (!open) gScanRefused++;
+    return true;
+  }
+  open = false;
+  if (millis() - p.startedAt < kScanConnectMs) return false;
+  gScanTimedOut++;
+  return true;
+}
+
+void pollScan() {
+  bool busy = false;
+  for (Probe &p : gProbes) {
+    if (p.fd >= 0) {
+      bool open = false;
+      if (probeDone(p, open)) {
+        if (open) {
+          Serial.println("[MQTT]   port " + String(gBrokerPort) + " open at " + ipText(p.ip));
+          gCandidates.push_back(ipText(p.ip));
+        }
+        close(p.fd);
+        p = {};
+      } else {
+        busy = true;
+        continue;
+      }
+    }
+    while (gScanNext <= gScanLast && gScanNext == gScanSelf) gScanNext++;
+    if (gScanNext > gScanLast) continue;
+    const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd < 0) {  // out of sockets for now: this address again next poll
+      gScanNoSocket++;
+      continue;
+    }
+    const uint32_t target = gScanNext++;
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(gBrokerPort);
+    to.sin_addr.s_addr = htonl(target);
+    const int r = connect(fd, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+    if (r == 0 || errno == EINPROGRESS) {
+      p.fd = fd;
+      p.ip = target;
+      p.startedAt = millis();
+      busy = true;
+    } else {
+      gScanRefused++;
+      close(fd);
+    }
+  }
+  if (busy || gScanNext <= gScanLast) return;
+  Serial.printf("[MQTT] scan done: %u open, %d refused, %d no answer%s\n", (unsigned)gCandidates.size(),
+                gScanRefused, gScanTimedOut,
+                gScanNoSocket ? (", " + String(gScanNoSocket) + " waits for a socket").c_str() : "");
+  if (gCandidates.empty()) {
+    Serial.println("[MQTT] no broker found on the network - trying again in 60 s");
+    gDisc = Disc::Idle;
+    return;
+  }
+  beginTrying(gBrokerPort);
+}
+
+// 3. Try: point the client at each candidate until one accepts the login.
+// None did: back to the saved address, and search again later.
+void tryNext() {
+  while (gCandIdx < gCandidates.size()) {
+    const String host = gCandidates[gCandIdx++];
+    Serial.println("[MQTT] trying the broker at " + host + ":" + String(gCandPort));
+    restartClientAt(host, gCandPort);
+    gTryAt = millis();
+    return;
+  }
+  Serial.println("[MQTT] no broker accepted the login - back to " + gOrigHost + ", trying again in 60 s");
+  gCandidates.clear();
+  gDisc = Disc::Idle;
+  restartClientAt(gOrigHost, gOrigPort);
+}
+
+void beginTrying(uint16_t port) {
+  gCandPort = port;
+  gCandIdx = 0;
+  gDisc = Disc::Trying;
+  tryNext();
+}
+
+void pollTrying() {
+  if (gMqttConnected) {
+    Serial.println("[MQTT] logged in at " + gBrokerHost + ":" + String(gBrokerPort) + " - broker found");
+    gCandidates.clear();
+    gDisc = Disc::Idle;
+    gMoveReady = gBrokerHost != gOrigHost || gBrokerPort != gOrigPort;
+    return;
+  }
+  if (millis() - gTryAt >= kTryLoginMs) tryNext();
+}
+
+void discoveryPoll() {
+  if (!gClient) return;
+  switch (gDisc) {
+    case Disc::Asking:
+    case Disc::Scanning:
+      if (gMqttConnected) {  // the saved broker came back meanwhile
+        Serial.println("[MQTT] connected again - search stopped");
+        discoveryCancel();
+        return;
+      }
+      if (gDisc == Disc::Asking) pollAsk();
+      else pollScan();
+      return;
+    case Disc::Trying:
+      pollTrying();
+      return;
+    case Disc::Idle:
+      break;
+  }
+  if (gMqttConnected || WiFi.status() != WL_CONNECTED) {
+    gSearchNow = false;
+    return;
+  }
+  const uint32_t now = millis();
+  const uint32_t since = gOfflineSince;
+  const bool due = gSearchNow || (since && now - since >= kDiscoverAfterMs &&
+                                  (!gLastDiscovery || now - gLastDiscovery >= kDiscoverEveryMs));
+  if (!due) return;
+  gSearchNow = false;
+  gLastDiscovery = now;
+  gOrigHost = gBrokerHost;
+  gOrigPort = gBrokerPort;
+  Serial.println("[MQTT] broker not reachable at " + gBrokerHost + ":" + String(gBrokerPort) + " - searching");
+  if (gScanOnly) {
+    gScanOnly = false;
+    startScan();
+  } else {
+    startAsk();
+  }
+}
 
 void netDiscoveryReset(const String &host, uint16_t port, bool tls) {
   gBrokerHost = host;
   gBrokerPort = port;
   gBrokerTls = tls;
+  if (gKeepSearch) return;  // the search moving the client: keep its state
+  discoveryCancel();
   gLastDiscovery = 0;
-  gMovePending = false;
   gMoveReady = false;
-}
-
-// Picks the first answer with an IPv4 address and the same TLS setting.
-bool pickBroker(mdns_result_t *r, String &host, uint16_t &port) {
-  for (; r; r = r->next) {
-    bool tls = false;
-    for (size_t i = 0; i < r->txt_count; i++) {
-      if (r->txt[i].key && strcmp(r->txt[i].key, "tls") == 0 && r->txt[i].value) {
-        tls = strcmp(r->txt[i].value, "1") == 0;
-      }
-    }
-    if (tls != gBrokerTls || !r->port) continue;
-    for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
-      if (a->addr.type != ESP_IPADDR_TYPE_V4) continue;
-      char ip[16];
-      snprintf(ip, sizeof(ip), IPSTR, IP2STR(&a->addr.u_addr.ip4));
-      host = ip;
-      port = r->port;
-      return true;
-    }
-  }
-  return false;
-}
-
-void discoveryPoll() {
-  if (!gClient) return;
-  if (gSearch) {
-    mdns_result_t *results = nullptr;
-    if (!mdns_query_async_get_results(gSearch, 0, &results, nullptr)) return;  // still listening
-    mdns_query_async_delete(gSearch);
-    gSearch = nullptr;
-    String host;
-    uint16_t port = 0;
-    const bool found = pickBroker(results, host, port);
-    if (results) mdns_query_results_free(results);
-    if (!found) {
-      Serial.println("[MQTT] no nodrige broker answered on the network (mDNS) - trying again in 60 s");
-    } else if (host == gBrokerHost && port == gBrokerPort) {
-      Serial.println("[MQTT] the network says the broker is still at " + host + " - waiting for it");
-    } else if (!gMqttConnected) {
-      Serial.println("[MQTT] broker found at " + host + ":" + String(port) + " (was " + gBrokerHost + ":" +
-                     String(gBrokerPort) + ") - switching");
-      // Changing the URI of the running client crashed it mid-reconnect, so
-      // start a fresh one there instead (below, outside the lookup).
-      gSwitchHost = host;
-      gSwitchPort = port;
-    }
-    return;
-  }
-  if (gSwitchPort) {
-    const String host = gSwitchHost;
-    const uint16_t port = gSwitchPort;
-    const String id = gBeginClientId, user = gBeginUser, pass = gBeginPass;
-    const DeviceTopics topics = gBeginTopics;
-    gSwitchHost = "";
-    gSwitchPort = 0;
-    if (netMqttBegin(host, port, gBrokerTls, id, user, pass, topics)) {
-      gMovePending = true;  // saved once it logs in there
-    } else {
-      Serial.println("[MQTT] couldn't start the client for " + host);
-    }
-    return;
-  }
-  if (gMqttConnected) {
-    if (gMovePending) {
-      gMovePending = false;
-      gMoveReady = true;
-    }
-    return;
-  }
-  if (WiFi.status() != WL_CONNECTED) return;
-  const uint32_t now = millis();
-  const uint32_t since = gOfflineSince;
-  if (!since || now - since < kDiscoverAfterMs) return;
-  if (gLastDiscovery && now - gLastDiscovery < kDiscoverEveryMs) return;
-  gLastDiscovery = now;
-  if (!gMdnsReady) {
-    const esp_err_t err = mdns_init();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-      Serial.printf("[MQTT] mDNS unavailable (%s) - can't look for the broker\n", esp_err_to_name(err));
-      return;
-    }
-    gMdnsReady = true;
-  }
-  gSearch = mdns_query_async_new(nullptr, kDiscoverService, "_tcp", MDNS_TYPE_PTR, kDiscoverQueryMs, 4, nullptr);
-  if (gSearch) {
-    Serial.println("[MQTT] broker not reachable at " + gBrokerHost + ":" + String(gBrokerPort) +
-                   " - looking for it on the network (mDNS)");
-  }
 }
 } // namespace
 
 void netMqttStop() {
-  if (gSearch) {  // a lookup for this client's broker: no longer wanted
-    mdns_query_async_delete(gSearch);
-    gSearch = nullptr;
-  }
+  if (!gKeepSearch) discoveryCancel();  // its client is going away
   gOfflineSince = 0;
-  gMovePending = false;
-  gSwitchPort = 0;
   if (gClient) {
     // Stopping a client that is mid-reconnect (broker unreachable) blocks
     // until its task notices — ~5s, which is the loop watchdog's limit, so
@@ -470,6 +681,23 @@ MqttResult netConnectMqttAndTestEcho(const String &host, uint16_t port, bool use
 
   return result;
 }
+
+String netMqttBrokerText() {
+  static const char *kState[] = {"", ", searching (asking)", ", searching (scanning)", ", searching (trying)"};
+  return gBrokerHost + ":" + String(gBrokerPort) + (gMqttConnected ? ", connected" : ", not connected") +
+         kState[static_cast<int>(gDisc)];
+}
+
+bool netMqttTryBroker(const String &host, uint16_t port, bool scanOnly) {
+  if (!gClient || host.isEmpty()) return false;
+  const String id = gBeginClientId, user = gBeginUser, pass = gBeginPass;
+  const DeviceTopics topics = gBeginTopics;
+  if (!netMqttBegin(host, port ? port : gBrokerPort, gBrokerTls, id, user, pass, topics)) return false;
+  gScanOnly = scanOnly;
+  return true;
+}
+
+void netMqttFindBroker() { gSearchNow = true; }
 
 bool netMqttTakeMovedBroker(String &host, uint16_t &port) {
   if (!gMoveReady) return false;

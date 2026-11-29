@@ -96,18 +96,33 @@ bool netMqttPublishDiag(DiagTopic topic, const char *payload, size_t len);
 
 bool netMqttIsConnected();
 
-// Broker discovery (mDNS). The Core advertises its broker as
-// "_nodrige-mqtt._tcp" (nodrige core-server-poc src/connectivity/discovery.js).
-// While the client can't reach its broker for 20 s with Wi-Fi up, the panel
-// looks that service up (again every 60 s while still offline; the lookup
-// runs in the background). If a broker answers at another address, the
-// client is pointed there and keeps reconnecting by itself. Runs from
-// netWifiPoll(). The saved address is always tried first: discovery is
-// only the fallback for when it stops answering (a new IP from the router).
+// Broker discovery. While the client can't reach its broker for 20 s with
+// Wi-Fi up, the panel searches for it (again every 60 s while still offline),
+// in the background:
+//   1. Ask: broadcasts { "nodrige": "where" } on UDP 47883; the Core answers
+//      from its own address with the broker's port (core-server-poc
+//      src/connectivity/discovery.js). Under a second when it works.
+//   2. Scan: if nobody answers (macOS can block the Core's answer), a quick
+//      TCP connect to the broker's port on every address of the subnet (a
+//      /24 at most), 6 at a time. Takes about 10-20 s.
+//   3. Try: points the client at each address found until one accepts the
+//      panel's login; if none does, back to the saved address.
+// The saved address is always tried first: this is only the fallback for
+// when it stops answering (a new IP from the router). Runs from netWifiPoll().
 //
 // True once, with the new address, after the client has logged in there,
 // so the caller can save it for the next boot.
 bool netMqttTakeMovedBroker(String &host, uint16_t &port);
+
+// For the shell: where the client points and whether it's connected or
+// searching.
+String netMqttBrokerText();
+// Points the client at another broker until the next boot (not saved; a
+// search that finds the right one saves that). `scanOnly` makes the next
+// search skip the broadcast, to test the scan. False without a client.
+bool netMqttTryBroker(const String &host, uint16_t port, bool scanOnly);
+// Searches now if the client is offline (instead of waiting 20 s).
+void netMqttFindBroker();
 
 // Stops and destroys the client, if any. Safe to call when none exists.
 void netMqttStop();

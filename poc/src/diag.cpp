@@ -143,6 +143,10 @@ void runShell(String line) {
     Serial.println("wifi              Wi-Fi signal and address");
     Serial.println("keys <chars>      input keys: + - s b a h H v V k p t");
     Serial.println("reboot            restart the panel");
+    Serial.println("broker            where MQTT points, connected or searching");
+    Serial.println("broker try <host> [port] [scan]  use another broker until reboot");
+    Serial.println("                  (scan: next search skips the broadcast)");
+    Serial.println("broker find       search for the broker now (when offline)");
   } else if (cmd == "stats") {
     printStats();
   } else if (cmd == "tasks") {
@@ -164,6 +168,31 @@ void runShell(String line) {
         continue;
       }
       appSerialKey(c);
+    }
+  } else if (cmd == "broker") {
+    // arg: "", "find", "try <host> [port] [scan]"
+    String rest = arg;
+    rest.trim();
+    if (rest.isEmpty()) {
+      Serial.println("broker  " + netMqttBrokerText());
+    } else if (rest == "find") {
+      netMqttFindBroker();
+      Serial.println("broker  will search now if offline");
+    } else if (rest.startsWith("try ")) {
+      String host, p1, p2;
+      int a = 4, b = rest.indexOf(' ', a);
+      host = b < 0 ? rest.substring(a) : rest.substring(a, b);
+      if (b >= 0) {
+        int c = rest.indexOf(' ', b + 1);
+        p1 = c < 0 ? rest.substring(b + 1) : rest.substring(b + 1, c);
+        if (c >= 0) p2 = rest.substring(c + 1);
+      }
+      const bool scan = p1 == "scan" || p2 == "scan";
+      const uint16_t port = (p1 == "scan" ? 0 : p1.toInt());
+      Serial.println(netMqttTryBroker(host, port, scan) ? "broker  now using " + host + " (until reboot)"
+                                                        : String("broker  no MQTT client"));
+    } else {
+      Serial.println("broker: try 'broker', 'broker find' or 'broker try <host> [port] [scan]'");
     }
   } else if (cmd == "reboot") {
     Serial.println("Restarting...");

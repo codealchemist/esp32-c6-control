@@ -418,7 +418,7 @@ void appPump() {
   displayTick();
   netWifiPoll();
   {
-    // The broker moved (found by mDNS) and the panel is logged in there:
+    // The broker moved (found by discovery) and the panel is logged in there:
     // remember it, so the next boot goes straight to it.
     String host;
     uint16_t port = 0;

@@ -283,15 +283,27 @@ provisioned to NVS separately, never stored in the JSON config alongside
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
 - **Broker discovery.** The broker address saved at provisioning is an IP,
-  which changes when the router gives the Core's machine a new one. The Core
-  advertises its broker over mDNS as `_nodrige-mqtt._tcp`. When the panel
-  can't reach its saved broker for 20 s with Wi-Fi up, it looks that service
-  up (in the background, again every 60 s while still offline). If a broker
-  answers at another address with the same TLS setting, the panel starts a
-  fresh MQTT client there and, once logged in, saves the new address in NVS
-  for the next boot. No re-provisioning. The lookup trusts whoever answers on
-  the network (see §8); MQTT over TLS with a pinned Core certificate is the
-  fix for that. Code: `poc/src/net.cpp` (`discoveryPoll`).
+  which changes when the router gives the Core's machine a new one. When the
+  panel can't reach its saved broker for 20 s with Wi-Fi up, it searches in
+  the background (again every 60 s while still offline):
+  1. **Ask:** broadcasts `{ "nodrige": "where", "v": 1, "id": "<device id>" }`
+     on UDP 47883 (twice, 1.5 s each). The Core answers
+     `{ "nodrige": "here", "v": 1, "mqtt": { "port": 1883, "tls": false } }`
+     from its own address, which becomes the candidate.
+  2. **Scan:** if nobody answers, a non-blocking TCP connect to the broker's
+     port on every address of the subnet (a /24 at most), 6 at a time with a
+     700 ms timeout, about 30 s in all. Every address that accepts is a
+     candidate. This needs nothing from the Core, so it also works when the
+     Core can't send the answer (macOS Local Network privacy).
+  3. **Try:** the panel starts a fresh MQTT client at each candidate until one
+     accepts its login (10 s each), saves that address in NVS for the next
+     boot, and goes back to the saved address if none does.
+
+  No re-provisioning. Shell: `broker`, `broker find`,
+  `broker try <host> [port] [scan]`. The search trusts whoever answers or
+  listens on the port, and the panel sends its login to each candidate
+  (see §8); MQTT over TLS with a pinned Core certificate is the fix for that.
+  Code: `poc/src/net.cpp` (`discoveryPoll`).
 - **Weather (`"weather"` action).** A page set like Device details: Now
   (conditions, temperature, feels-like, humidity, wind, rain), UV (now and
   today's max, coloured on the WHO scale, with a tip), 3 days (icon, high/low,
@@ -442,7 +454,8 @@ provisioned to NVS separately, never stored in the JSON config alongside
   - `reboot`: restarts the panel (the console's Restart button).
   - `shell` `{ line }`: runs `help`, `stats`, `tasks`, `wifi`,
     `keys <chars>` (the serial console's key commands, except the
-    provisioning ones) or `reboot`. Output comes back through the log stream.
+    provisioning ones), `broker` (see Broker discovery) or `reboot`. Output
+    comes back through the log stream.
 
 #### 5.2.1 Parameter types
 

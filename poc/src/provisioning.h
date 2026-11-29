@@ -83,5 +83,5 @@ bool provisioningRun(const std::function<void(const String &qrPayload)> &onQrRea
 MqttProvisionedConfig provisioningLoadStoredMqttConfig();
 
 // Saves a new broker address over the provisioned one, after the panel found
-// the broker somewhere else by mDNS and logged in there (net.h).
+// the broker somewhere else (broker discovery, net.h) and logged in there.
 void provisioningSaveBroker(const String &host, uint16_t port);

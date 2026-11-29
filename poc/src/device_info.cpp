@@ -6,6 +6,7 @@
 #include <esp_chip_info.h>
 
 #include "pins.h"
+#include "settings.h"
 #include <esp_flash.h>
 #include <lvgl.h>
 
@@ -14,6 +15,7 @@ std::vector<String> collectDeviceInfoLines() {
 
   esp_chip_info_t chip;
   esp_chip_info(&chip);
+  if (!settingsAlias().isEmpty()) lines.push_back("Alias: " + settingsAlias());
   lines.push_back("Board: " BOARD_NAME);
   lines.push_back("Chip: ESP32-" + String(chip.model == CHIP_ESP32C6 ? "C6" : "?") +
                    " rev " + String(chip.revision));

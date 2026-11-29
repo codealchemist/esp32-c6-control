@@ -304,6 +304,13 @@ provisioned to NVS separately, never stored in the JSON config alongside
   `switch` tiles are dimmed and a tap just shows the red cross (nothing is
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
+- **Alias.** The name a panel has in the web console is shown on it too,
+  to tell panels apart: the home header reads "uv" instead of "Online"
+  (green Wi-Fi), or "uv - No server". The Core sends it as
+  `{"action":"alias","value":"uv"}` on `cmd` when the panel comes online
+  (or is first heard from after a Core restart) and whenever it's renamed;
+  `""` clears it. The panel keeps it in NVS, so it shows offline too, and
+  lists it first on the boot info screen.
 - **Broker discovery.** The broker address saved at provisioning is an IP,
   which changes when the router gives the Core's machine a new one. When the
   panel can't reach its saved broker for 20 s with Wi-Fi up, it searches in

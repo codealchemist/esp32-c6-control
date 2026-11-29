@@ -9,6 +9,7 @@ constexpr const char *kOffKey = "offSec";
 constexpr const char *kVolTargetKey = "volTarget";
 constexpr const char *kSwitchSyncKey = "swSyncSec";
 constexpr const char *kShortcutKey = "shortcut";
+constexpr const char *kAliasKey = "alias";
 
 uint32_t getU(const char *key, uint32_t def) {
   Preferences p;
@@ -47,4 +48,29 @@ void settingsSetShortcut(const String &nodeId) {
   p.begin(kNamespace, false);
   p.putString(kShortcutKey, nodeId);
   p.end();
+}
+
+// Read once, then kept in memory: the home header asks on every redraw.
+static String gAlias;
+static bool gAliasLoaded = false;
+
+String settingsAlias() {
+  if (!gAliasLoaded) {
+    Preferences p;
+    p.begin(kNamespace, true);
+    gAlias = p.isKey(kAliasKey) ? p.getString(kAliasKey, "") : String("");
+    p.end();
+    gAliasLoaded = true;
+  }
+  return gAlias;
+}
+
+void settingsSetAlias(const String &alias) {
+  const String a = alias.substring(0, 60);
+  if (a == settingsAlias()) return;
+  Preferences p;
+  p.begin(kNamespace, false);
+  p.putString(kAliasKey, a);
+  p.end();
+  gAlias = a;
 }

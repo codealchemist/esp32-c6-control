@@ -2156,16 +2156,26 @@ Link linkState() {
   return netWifiConnected() ? Link::NoServer : Link::NoWifi;
 }
 
+// With an alias, the header leads with it: "uv" when online (the green Wi-Fi
+// says the rest), "uv - No server" otherwise.
 void showLinkState(lv_obj_t *label, Link l) {
-  const char *text = l == Link::Online   ? LV_SYMBOL_WIFI "  Online"
-                     : l == Link::NoServer ? LV_SYMBOL_WIFI "  No server"
-                                           : LV_SYMBOL_WARNING "  No Wi-Fi";
+  const String alias = settingsAlias();
+  const char *state = l == Link::Online ? "Online" : l == Link::NoServer ? "No server" : "No Wi-Fi";
+  const String text = String(l == Link::NoWifi ? LV_SYMBOL_WARNING : LV_SYMBOL_WIFI) + "  " +
+                      (alias.isEmpty() ? String(state) : l == Link::Online ? alias : alias + " - " + state);
+  if (!alias.isEmpty()) {
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);  // a long alias ends in "..."
+    lv_obj_set_width(label, 150);  // leaves room for the alert badge
+  }
   const lv_palette_t c = l == Link::Online ? LV_PALETTE_GREEN
                          : l == Link::NoServer ? LV_PALETTE_AMBER
                                                : LV_PALETTE_RED;
-  lv_label_set_text(label, text);
+  lv_label_set_text(label, text.c_str());
   lv_obj_set_style_text_color(label, lv_palette_main(c), 0);
 }
+
+// Set by menuSetAlias() (end of file): the home header redraws.
+bool gAliasChanged = false;
 
 // Tiles that need the Core (tasks, switches) are dimmed while it's unreachable.
 bool needsCore(JsonObjectConst n) {
@@ -2642,6 +2652,10 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
         if (pollWeatherAlerts()) break;  // new alert shown / badge changed: redraw
         if (pollSceneState() || tasks || switchUndone || synced) break;  // a tile changed: redraw
       }
+      if (gAliasChanged) {
+        gAliasChanged = false;
+        break;  // redraw the header
+      }
       if (linkState() != drawnLink) {
         Serial.printf("[Menu] link: %s\n", linkState() == Link::Online     ? "online"
                                             : linkState() == Link::NoServer ? "no server"
@@ -2855,4 +2869,12 @@ bool uiEditInt(const String &title, int &value, int minValue, int maxValue, int 
     }
     delay(5);
   }
+}
+
+// The Core sent a (new) alias: saved, and the home header redraws.
+void menuSetAlias(const String &alias) {
+  if (alias.substring(0, 60) == settingsAlias()) return;
+  settingsSetAlias(alias);
+  Serial.println(alias.isEmpty() ? String("[Menu] alias cleared") : "[Menu] alias: " + alias);
+  gAliasChanged = true;
 }

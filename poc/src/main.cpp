@@ -379,6 +379,8 @@ void onlineService() {
       Serial.println("[Command] not JSON - ignored");
     } else if (String(doc["action"] | "") == "weather_alert") {
       menuWeatherAlerts(doc.as<JsonVariantConst>());
+    } else if (action == "alias") {
+      menuSetAlias(String(doc["value"] | ""));
     } else if (String(doc["action"] | "") == "scene_state") {
       menuSetActiveScenes(doc["active"].as<JsonArrayConst>());
     } else if (String(doc["action"] | "") == "task_result") {

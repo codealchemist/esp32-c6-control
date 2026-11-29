@@ -32,3 +32,9 @@ void settingsSetSwitchSyncSec(uint32_t seconds);
 // Shortcut button: id of the menu node it runs ("" = none).
 String settingsShortcut();
 void settingsSetShortcut(const String &nodeId);
+
+// The panel's alias: its name in the web console, sent by the Core
+// ({ "action": "alias", "value": "..." }). "" = none. Shown in the home
+// header so panels are easy to tell apart.
+String settingsAlias();
+void settingsSetAlias(const String &alias);

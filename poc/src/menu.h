@@ -27,3 +27,7 @@ void menuSetActiveScenes(JsonArrayConst names);
 // The Core's weather_alert push: the active alert list (header badge) and
 // which are new (announced with a pop-up).
 void menuWeatherAlerts(JsonVariantConst push);
+
+// The panel's alias from the Core ("" = none): saved and shown in the home
+// header.
+void menuSetAlias(const String &alias);

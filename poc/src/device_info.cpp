@@ -4,6 +4,8 @@
 
 #include <WiFi.h>
 #include <esp_chip_info.h>
+
+#include "pins.h"
 #include <esp_flash.h>
 #include <lvgl.h>
 
@@ -12,6 +14,7 @@ std::vector<String> collectDeviceInfoLines() {
 
   esp_chip_info_t chip;
   esp_chip_info(&chip);
+  lines.push_back("Board: " BOARD_NAME);
   lines.push_back("Chip: ESP32-" + String(chip.model == CHIP_ESP32C6 ? "C6" : "?") +
                    " rev " + String(chip.revision));
   lines.push_back("Cores: " + String(chip.cores));

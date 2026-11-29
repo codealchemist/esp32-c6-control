@@ -141,6 +141,11 @@ an em dash would compile clean and then render as a blank box on-device.
 | Flash | `pio run -t upload` | → **Upload** |
 | Serial monitor | `pio run -t monitor` | 🔌 **Monitor** |
 
+These build the touch board (`esp32-c6`, the default). For the
+ESP32-C6-LCD-1.47 without touch, add `-e esp32-c6-lcd` to each command, for
+example `pio run -e esp32-c6-lcd -t upload`. See
+[ARCHITECTURE.md §2](../docs/ARCHITECTURE.md#2-hardware).
+
 Upload the filesystem image *before* flashing at least once, same
 requirement either way — that's what puts `icons_manifest.json` and the
 built icon where `main.cpp`'s LittleFS smoke test and the icon registry

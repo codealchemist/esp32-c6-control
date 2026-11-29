@@ -59,8 +59,15 @@ struct Panel_JD9853 : public lgfx::Panel_ST7789 {
   }
 };
 
+#if BOARD_HAS_TOUCH
+using Panel = Panel_JD9853;
+#else
+// ESP32-C6-LCD-1.47: a plain ST7789, LovyanGFX's own init brings it up.
+using Panel = lgfx::Panel_ST7789;
+#endif
+
 class LGFX : public lgfx::LGFX_Device {
-  Panel_JD9853 _panel_instance;
+  Panel _panel_instance;
   lgfx::Bus_SPI _bus_instance;
   lgfx::Light_PWM _light_instance;
 
@@ -99,7 +106,7 @@ public:
       cfg.offset_y = 0;
       cfg.offset_rotation = 0;
       cfg.readable = false;
-      cfg.invert = true; // Waveshare's JD9853 init ends with 0x21 (INVON)
+      cfg.invert = true; // both panels need INVON (JD9853: Waveshare's init ends with 0x21)
       cfg.rgb_order = false;
       cfg.dlen_16bit = false;
       cfg.bus_shared = false;
@@ -196,6 +203,9 @@ void displaySimulateDrag(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_
 }
 
 void displayInit() {
+#ifdef PIN_RGB_LED
+  rgbLedWrite(PIN_RGB_LED, 0, 0, 0);  // the plain board's RGB LED: off
+#endif
   gLcd.init();
   gLcd.setRotation(1); // landscape — see the offset/rotation note above
   gLcd.setBrightness(kBrightnessNormal);

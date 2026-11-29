@@ -17,6 +17,7 @@
 #include "net.h"
 #include "phone_hid.h"
 #include "settings.h"
+#include "pins.h"
 #include "provisioning.h"
 #include "ui_layout.h"
 
@@ -1889,6 +1890,7 @@ constexpr int kDetailRows = 5;
 // the charger (ETA6098) holds its battery pin near 4.2V, which reads exactly
 // like a full one — so the top of the range is reported as "full or none".
 String batteryText() {
+  if (!BOARD_HAS_BATTERY_ADC) return "none";
   const uint32_t mv = analogReadMilliVolts(0) * 3;
   const String v = String(mv / 1000.0f, 2) + " V";
   if (mv < 2500) return "none";

@@ -10,6 +10,9 @@
 // (wrong board, or a bus problem) — the UI still works by buttons/serial.
 bool touchInit();
 
+// Lists the devices answering on the touch/IMU I2C bus (serial log).
+void touchScanBus();
+
 // Current touch state in landscape screen coordinates (320x172, same
 // orientation as the display). Cheap to call every frame: it reads the
 // controller at most every 20ms, or sooner when its INT line fires.

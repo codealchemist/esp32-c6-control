@@ -1,8 +1,49 @@
 #pragma once
 
+// Two boards, picked at build time (platformio.ini):
+//   env:esp32-c6      Waveshare ESP32-C6-Touch-LCD-1.47 (default): JD9853 LCD,
+//                     AXS5106L touch, QMI8658 IMU, battery charger.
+//   env:esp32-c6-lcd  Waveshare ESP32-C6-LCD-1.47 (-DBOARD_C6_LCD): ST7789
+//                     LCD, no touch, no IMU, no battery input, an RGB LED.
+// Check which one you have: the touch board's I2C bus (GPIO18/19) answers at
+// 0x63 and 0x6B; the plain board has nothing there, and pull-ups on GPIO4-7
+// (its microSD lines).
+
+#if defined(BOARD_C6_LCD)
+
+// Waveshare ESP32-C6-LCD-1.47. Display pins from Waveshare's pin table
+// (waveshare.com/wiki/ESP32-C6-LCD-1.47), confirmed on a board by a colour
+// test. Some ship with the ESP32-C6FH8 (8 MB) rather than the FH4 the page
+// lists; the firmware fits either.
+#define BOARD_NAME "ESP32-C6-LCD-1.47"
+#define BOARD_HAS_TOUCH 0
+#define BOARD_HAS_BATTERY_ADC 0
+
+#define PIN_LCD_SCLK 7
+#define PIN_LCD_MOSI 6
+#define PIN_LCD_MISO -1  // GPIO5 is the TF card's MISO
+#define PIN_LCD_CS 14
+#define PIN_LCD_DC 15
+#define PIN_LCD_RST 21
+#define PIN_LCD_BL 22
+
+#define PIN_RGB_LED 8  // onboard RGB LED, switched off at boot
+
+// BOOT is GPIO9, the C6's boot strapping pin (pulled up on the board).
+#define PIN_BUTTON 9
+// KY-040 encoder and shortcut button. NOT CONFIRMED: Waveshare doesn't list
+// this board's header, so these are free GPIOs that avoid the display, the
+// TF card (4-7), the RGB LED (8), BOOT (9) and USB (12/13). Check them
+// against the header's silkscreen before wiring.
+#define PIN_ENCODER_CLK 18
+#define PIN_ENCODER_DT 19
+#define PIN_ENCODER_SW 20
+#define PIN_SHORTCUT 17
+
+#else  // Waveshare ESP32-C6-Touch-LCD-1.47
+
 // Board: Waveshare ESP32-C6-Touch-LCD-1.47 — JD9853 LCD + AXS5106L capacitive
-// touch. NOT the non-touch ESP32-C6-LCD-1.47 (ST7789, different pins) this
-// POC originally targeted: on this board that config left the screen black.
+// touch.
 //
 // Every pin below is from Waveshare's own pin table and demo firmware for the
 // touch board (docs.waveshare.com/ESP32-C6-Touch-LCD-1.47 and the
@@ -26,6 +67,10 @@
 #define PIN_TOUCH_SCL 19
 #define PIN_TOUCH_RST 20
 #define PIN_TOUCH_INT 21
+
+#define BOARD_NAME "ESP32-C6-Touch-LCD-1.47"
+#define BOARD_HAS_TOUCH 1
+#define BOARD_HAS_BATTERY_ADC 1  // BAT_ADC on GPIO0, 200K/100K divider
 
 // =============================================================================
 // Physical inputs.
@@ -55,3 +100,5 @@
 // Shortcut button: a momentary push button between header pin 17 (RXD, UART0
 // is idle) and GND. Runs the menu action chosen in Settings > Shortcut button.
 #define PIN_SHORTCUT 17
+
+#endif

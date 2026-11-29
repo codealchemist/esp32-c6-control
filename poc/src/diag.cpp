@@ -6,6 +6,8 @@
 
 #include "app.h"
 #include "net.h"
+#include "pins.h"
+#include "touch.h"
 #include "ui_layout.h"
 
 // --- CPU load ------------------------------------------------------------------------
@@ -62,6 +64,7 @@ uint32_t gLastTelemetry = 0, gFastUntil = 0;
 bool gSendNow = true;
 
 int batteryMv() {
+  if (!BOARD_HAS_BATTERY_ADC) return 0;
   const uint32_t mv = analogReadMilliVolts(0) * 3;  // 200K/100K divider (menu.cpp batteryText)
   return mv < 2500 ? 0 : (int)mv;
 }
@@ -147,6 +150,9 @@ void runShell(String line) {
     Serial.println("broker try <host> [port] [scan]  use another broker until reboot");
     Serial.println("                  (scan: next search skips the broadcast)");
     Serial.println("broker find       search for the broker now (when offline)");
+    Serial.println("i2c               list devices on the touch/IMU bus");
+  } else if (cmd == "i2c") {
+    touchScanBus();
   } else if (cmd == "stats") {
     printStats();
   } else if (cmd == "tasks") {

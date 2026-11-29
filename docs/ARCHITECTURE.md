@@ -38,11 +38,33 @@ dimension drawings and the 18650 cell are in
 | Item    | What it is | Notes |
 | ------- | ---------- | ----- |
 | MCU     | ESP32-C6FH8: RISC-V, Wi-Fi 6, Bluetooth 5 LE, 8 MB flash, no PSRAM | LVGL draws from internal RAM |
-| Display | 1.47" IPS, 172 × 320, **JD9853** on SPI (SCLK 1, MOSI 2, CS 14, DC 15, RST 22, backlight 23) | Used in landscape (320 × 172). Not the non-touch ESP32-C6-LCD-1.47 (ST7789, other pins) this plan first assumed |
+| Display | 1.47" IPS, 172 × 320, **JD9853** on SPI (SCLK 1, MOSI 2, CS 14, DC 15, RST 22, backlight 23) | Used in landscape (320 × 172) |
 | Touch   | **AXS5106L** capacitive, I2C (SDA 18, SCL 19, RST 20, INT 21) | Shares the bus with the onboard QMI8658A IMU |
 | Input   | BOOT button (GPIO8) as Back/Home, a **KY-040** rotary encoder with push (CLK 3, DT 7, SW 4) and a shortcut button (GPIO17) | Wiring: [`WIRING_ROTARY_ENCODER.md`](WIRING_ROTARY_ENCODER.md). GPIO3/4 are the microSD's lines, so no card with the encoder fitted |
 | Storage | Onboard flash, LittleFS partition | microSD unused |
 | Power   | USB-C, or one 18650 on `VBAT` (ETA6098 charger, 2 A) | Battery level on GPIO0 through a 1:3 divider. The [case](../hardware/case/README.md) holds the cell |
+
+### The board without touch
+
+The firmware also builds for the **Waveshare ESP32-C6-LCD-1.47**, the same
+size board without touch: `pio run -e esp32-c6-lcd` (the default target is
+the touch board). `-DBOARD_C6_LCD` switches `pins.h`, the display and touch:
+
+| | ESP32-C6-Touch-LCD-1.47 | ESP32-C6-LCD-1.47 |
+|---|---|---|
+| Display | JD9853: SCLK 1, MOSI 2, CS 14, DC 15, RST 22, backlight 23 | ST7789: SCLK 7, MOSI 6, CS 14, DC 15, RST 21, backlight 22 |
+| Touch and IMU | AXS5106L and QMI8658A on I2C 18/19 | none: the menu is driven by the encoder and BOOT |
+| BOOT button | GPIO8 | GPIO9 (GPIO8 is an RGB LED, kept off) |
+| microSD | GPIO1-4 | GPIO4-7 |
+| Battery | charger and level on GPIO0 | none (shows "none") |
+| Encoder, shortcut | CLK 3, DT 7, SW 4; shortcut 17 | **not confirmed**: CLK 18, DT 19, SW 20; shortcut 17 |
+
+Waveshare doesn't publish this board's header pinout, so its encoder pins
+are free GPIOs to check against the header's silkscreen. Some of these
+boards carry the ESP32-C6FH8 (8 MB) instead of the FH4 (4 MB) Waveshare
+lists. To tell the boards apart: the touch board answers on I2C at 0x63
+and 0x6B (`[I2C]` lines at boot if touch fails); this one has nothing on
+I2C and pull-ups on GPIO4-7.
 
 These are isolated behind a HAL layer (§6.1) specifically so a wrong
 assumption is a one-file fix, not a rearchitecture.

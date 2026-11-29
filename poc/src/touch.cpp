@@ -5,6 +5,8 @@
 
 #include "pins.h"
 
+#if BOARD_HAS_TOUCH
+
 namespace {
 
 constexpr uint8_t kAddr = 0x63;
@@ -119,6 +121,7 @@ bool touchInit() {
   uint8_t id[3] = {0};
   if (!readReg(kRegId, id, sizeof(id))) {
     Serial.println("[Touch] AXS5106L not responding at 0x63 — touch disabled");
+    touchScanBus();
     return false;
   }
   Serial.printf("[Touch] AXS5106L ready (id %02x %02x %02x)\n", id[0], id[1], id[2]);
@@ -159,3 +162,32 @@ TouchStats touchStats() {
   st.msSinceTouch = gLastTouchMs ? millis() - gLastTouchMs : UINT32_MAX;
   return st;
 }
+
+// The touch model has the AXS5106L touch controller (0x63) and the QMI8658
+// IMU (0x6B, or 0x6A) on this bus. Finding the IMU but not the touch chip
+// points at the touch chip; an empty bus at a board without either.
+void touchScanBus() {
+  int found = 0;
+  for (uint8_t a = 0x08; a < 0x78; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission(true) != 0) continue;
+    const char *name = a == kAddr ? "AXS5106L touch" : (a == 0x6A || a == 0x6B) ? "QMI8658 IMU" : "unknown";
+    Serial.printf("[I2C] 0x%02X  %s\n", a, name);
+    found++;
+  }
+  Serial.printf("[I2C] %d device(s) on SDA %d / SCL %d\n", found, PIN_TOUCH_SDA, PIN_TOUCH_SCL);
+}
+
+#else  // a board without touch: touchRead() never reports a press
+
+bool touchInit() {
+  Serial.println("[Touch] none on " BOARD_NAME);
+  return false;
+}
+void touchScanBus() { Serial.println("[I2C] " BOARD_NAME " has no touch/IMU bus"); }
+bool touchRead(int16_t &, int16_t &) { return false; }
+void touchSetDebug(bool) { Serial.println("[Touch] none on " BOARD_NAME); }
+bool touchDebugEnabled() { return false; }
+TouchStats touchStats() { return TouchStats{false, 0, 0, UINT32_MAX}; }
+
+#endif

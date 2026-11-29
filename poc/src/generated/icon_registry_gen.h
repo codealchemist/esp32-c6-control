@@ -36,6 +36,7 @@ extern const lv_image_dsc_t icon_ic_sunset;
 extern const lv_image_dsc_t icon_heart;
 extern const lv_image_dsc_t icon_skip;
 extern const lv_image_dsc_t icon_spotify;
+extern const lv_image_dsc_t icon_brightness;
 
 struct IconRegistryEntry { const char *id; const lv_image_dsc_t *img; };
 static const IconRegistryEntry kIconRegistry[] = {
@@ -66,5 +67,6 @@ static const IconRegistryEntry kIconRegistry[] = {
     {"icon_heart", &icon_heart},
     {"icon_skip", &icon_skip},
     {"icon_spotify", &icon_spotify},
+    {"icon_brightness", &icon_brightness},
 };
-static const size_t kIconRegistryCount = 27;
+static const size_t kIconRegistryCount = 28;

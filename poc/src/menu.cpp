@@ -81,6 +81,7 @@ const char *nodeSymbol(JsonObjectConst n) {
     return String(n["binding"] | "") == "message_inbox" ? LV_SYMBOL_ENVELOPE : LV_SYMBOL_DIRECTORY;
   }
   if (type == "switch") return LV_SYMBOL_POWER;
+  if (type == "level") return LV_SYMBOL_SETTINGS;
   if (type == "action") {
     const String a = n["action"] | "";
     if (a == "volume" || a == "phoneVolume") return LV_SYMBOL_VOLUME_MAX;
@@ -859,6 +860,164 @@ void volumeScreen(const String &label) {
       lv_slider_set_value(gVol.slider, cur + (ev == InputEvent::EncoderCW ? 5 : -5), LV_ANIM_OFF);
       lv_obj_send_event(gVol.slider, LV_EVENT_VALUE_CHANGED, nullptr);
       gVol.released = true;  // a turn is a complete move
+      lastActivity = millis();
+    } else if (ev != InputEvent::None) {
+      if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
+      return;  // back button / BOOT / push
+    }
+    if (millis() - lastActivity >= kVolumeIdleMs &&
+        lv_display_get_inactive_time(nullptr) >= kVolumeIdleMs) {
+      return;
+    }
+    delay(5);
+  }
+}
+
+// --- Level page ("level" items) ---------------------------------------------------
+//
+// A slider bound to a Core task, from the config:
+//   { "type": "level", "level": { "taskId": "lights-brightness",
+//                                 "min": 1, "max": 100, "step": 5, "unit": "%" } }
+// Opening the page sends the task without a level to read the current value;
+// the slider stays locked until that answer arrives, so nothing is set from a
+// guess. A drag sends the new level on release; knob turns move it by `step`
+// and send once the knob rests for kLevelSettleMs (one request per move, not
+// per detent: the Core may be calling a slow cloud API). Replies carry
+// { level, message }: the level moves the slider (unless a finger is on it)
+// and the message shows underneath ("5 lights at 40%", "No lights on").
+// Back / BOOT / push close it; so does 15 s without input.
+
+constexpr uint32_t kLevelSettleMs = 400;
+
+struct LevelPage {
+  lv_obj_t *slider = nullptr, *value = nullptr, *hint = nullptr;
+  String unit, pending;
+  bool known = false, released = false;
+  uint32_t turnedAt = 0;
+};
+LevelPage gLvl;
+
+void levelShow(int v) {
+  lv_label_set_text(gLvl.value, (String(v) + gLvl.unit).c_str());
+}
+
+void levelHint(const String &text, bool error = false) {
+  lv_label_set_text(gLvl.hint, text.c_str());
+  lv_obj_set_style_text_color(gLvl.hint, error ? lv_palette_main(LV_PALETTE_AMBER) : lv_palette_main(LV_PALETTE_GREY), 0);
+}
+
+// level < 0: just read it.
+void sendLevel(JsonObjectConst node, int level) {
+  JsonDocument spec, extra;
+  spec["payload"]["taskId"] = node["level"]["taskId"] | "";
+  spec["qos"] = node["level"]["qos"] | 1;
+  spec["expectsResult"] = true;
+  if (level >= 0) extra["level"] = level;
+  String requestId;
+  if (publishTask(node, spec.as<JsonObjectConst>(), extra.as<JsonObjectConst>(), requestId, level < 0)) {
+    gLvl.pending = requestId;
+  }
+}
+
+void onLevelSlider(lv_event_t *e) {
+  levelShow(lv_slider_get_value(static_cast<lv_obj_t *>(lv_event_get_target(e))));
+}
+void onLevelReleased(lv_event_t *) { gLvl.released = true; }
+
+void levelScreen(JsonObjectConst node) {
+  const int lo = node["level"]["min"] | 0;
+  const int hi = node["level"]["max"] | 100;
+  const int step = node["level"]["step"] | 5;
+  const String label = node["label"] | "Level";
+
+  lv_obj_t *scr = uiBlankScreen("level");
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);  // swipe right = back
+  takeSwipe();
+  makePageHeader(scr, label);
+  gLvl = {};
+  gLvl.unit = node["level"]["unit"] | "";
+  gLvl.value = makePageValue(scr, "-");
+  gLvl.slider = makePageSlider(scr, lo, hi, (lo + hi) / 2);
+  lv_obj_add_state(gLvl.slider, LV_STATE_DISABLED);  // until the real value is in
+  lv_obj_add_event_cb(gLvl.slider, onLevelSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_add_event_cb(gLvl.slider, onLevelReleased, LV_EVENT_RELEASED, nullptr);
+  gLvl.hint = lv_label_create(scr);
+  lv_obj_set_width(gLvl.hint, 320 - 16);
+  lv_obj_set_style_text_align(gLvl.hint, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_long_mode(gLvl.hint, LV_LABEL_LONG_DOT);
+  lv_obj_align(gLvl.hint, LV_ALIGN_BOTTOM_MID, 0, -4);
+
+  bool online = netMqttIsConnected();
+  if (online) {
+    levelHint("Reading...");
+    sendLevel(node, -1);
+  } else {
+    levelHint("No server", true);
+  }
+  Serial.printf("[Level] %s: drag the slider ('+'/'-' = encoder, %d per turn); back or 'b' closes\n",
+                label.c_str(), step);
+
+  uint32_t lastActivity = millis();
+  while (true) {
+    appPump();
+
+    // Reconnected: read again (nothing could be read or set meanwhile).
+    const bool nowOnline = netMqttIsConnected();
+    if (nowOnline != online) {
+      online = nowOnline;
+      if (online) {
+        levelHint("Reading...");
+        sendLevel(node, -1);
+      } else {
+        levelHint("No server", true);
+      }
+    }
+
+    // A drag ended, or the knob rested: send the level once.
+    if (gLvl.released) {
+      gLvl.released = false;
+      if (gLvl.known && online) sendLevel(node, lv_slider_get_value(gLvl.slider));
+    }
+    if (gLvl.turnedAt && millis() - gLvl.turnedAt >= kLevelSettleMs) {
+      gLvl.turnedAt = 0;
+      if (online) sendLevel(node, lv_slider_get_value(gLvl.slider));
+    }
+
+    String reply;
+    if (!gLvl.pending.isEmpty() && appTakeTaskResult(gLvl.pending, reply)) {
+      gLvl.pending = "";
+      JsonDocument r;
+      deserializeJson(r, reply);
+      JsonVariantConst res = r["result"];
+      if (String(res["status"] | "") == "ok" && res["level"].is<int>()) {
+        const int v = res["level"].as<int>();
+        if (!gLvl.known) {
+          gLvl.known = true;
+          lv_obj_remove_state(gLvl.slider, LV_STATE_DISABLED);
+        }
+        // A newer move by hand or knob wins over this answer.
+        if (!lv_obj_has_state(gLvl.slider, LV_STATE_PRESSED) && !gLvl.turnedAt) {
+          lv_slider_set_value(gLvl.slider, v, LV_ANIM_OFF);
+          levelShow(v);
+        }
+        levelHint(res["message"] | "");
+        Serial.printf("[Level] %s: %d%s\n", label.c_str(), v, gLvl.unit.c_str());
+      } else {
+        levelHint(res["message"] | "No answer", true);
+        Serial.printf("[Level] %s: %s\n", label.c_str(), (const char *)(res["message"] | "failed"));
+      }
+    }
+
+    const InputEvent ev = inputPoll();
+    if ((ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) && takeSwipe()) {
+      if (ev == InputEvent::EncoderCCW) return;  // swipe right (outside the slider): back
+    } else if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      if (gLvl.known) {
+        const int cur = lv_slider_get_value(gLvl.slider);
+        lv_slider_set_value(gLvl.slider, cur + (ev == InputEvent::EncoderCW ? step : -step), LV_ANIM_OFF);
+        levelShow(lv_slider_get_value(gLvl.slider));
+        gLvl.turnedAt = millis();
+      }
       lastActivity = millis();
     } else if (ev != InputEvent::None) {
       if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
@@ -1987,7 +2146,7 @@ void showLinkState(lv_obj_t *label, Link l) {
 // Tiles that need the Core (tasks, switches) are dimmed while it's unreachable.
 bool needsCore(JsonObjectConst n) {
   const String t = n["type"] | "";
-  return t == "task" || t == "switch";
+  return t == "task" || t == "switch" || t == "level";
 }
 
 // --- Player page -------------------------------------------------------------------
@@ -2546,6 +2705,8 @@ void openNode(JsonObjectConst node, const String &path) {
     toggleSwitch(node);
   } else if (type == "action") {
     runAction(node);
+  } else if (type == "level") {
+    levelScreen(node);
   } else if (type == "folder") {
     if (String(node["binding"] | "") == "message_inbox") {
       notice("inbox", label + "\nNo messages\n(inbox not built yet)", LV_SYMBOL_ENVELOPE,

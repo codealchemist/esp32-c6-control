@@ -378,6 +378,20 @@ provisioned to NVS separately, never stored in the JSON config alongside
   should have ended, and moves the progress bar locally in between. A press
   changes the play button at once, then the reply confirms it. No `shortcut`
   or `confirm`.
+- **`level`** — a page with one slider bound to a Core task, for values the
+  knob should set: `{ "id": "brightness", "type": "level", "label":
+  "Brightness", "level": { "taskId": "lights-brightness", "min": 1, "max":
+  100, "step": 5, "unit": "%" } }` (`min` 0, `max` 100, `step` 5 and no
+  unit by default). Opening it sends the task without a `level` to read the
+  current value; the slider stays locked until that answer arrives, so
+  nothing is set from a guess. Dragging sends the new `level` on release; each
+  knob detent moves it by `step`, and it's sent once the knob rests for
+  400 ms (one request per move, since the Core may be calling a slow cloud
+  API). Replies carry `level` and a `message`, shown under the slider ("5
+  lights at 40%", "No lights on"). Back, BOOT or a push closes it, as does
+  15 s idle. Its tile dims while the Core is unreachable. No `shortcut` or
+  `confirm`. The default menu's **Brightness**, right after Lights, sets the
+  brightness of the lights that are on.
 - **`folder`** — has `children`, another array of nodes, rendered as its own
   carousel level when entered. Supports arbitrary nesting depth.
 - **`folder` with `binding`** — instead of static `children`, the folder's

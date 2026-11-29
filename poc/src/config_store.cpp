@@ -227,6 +227,16 @@ struct Validator {
       s.tasks++;
       if (!n["player"]["taskId"].is<const char *>()) error(where, "player needs a taskId");
       detail = String("player ") + (n["player"]["taskId"] | "?");
+    } else if (type == "level") {
+      // A slider page bound to a task (menu.cpp levelScreen): sent without a
+      // level to read it, with one to set it.
+      s.tasks++;
+      JsonVariantConst lv = n["level"];
+      if (!lv["taskId"].is<const char *>()) error(where, "level needs a taskId");
+      const int lo = lv["min"] | 0, hi = lv["max"] | 100, step = lv["step"] | 5;
+      if (lo < 0 || hi <= lo) error(where, "level needs 0 <= min < max");
+      if (step < 1) error(where, "level step must be at least 1");
+      detail = String("level ") + (lv["taskId"] | "?");
     } else if (type == "action") {
       s.actions++;
       const String action = n["action"] | "";

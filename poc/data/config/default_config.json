@@ -37,6 +37,19 @@
       "shortcut": true
     },
     {
+      "id": "brightness",
+      "type": "level",
+      "label": "Brightness",
+      "icon": "icon_brightness",
+      "level": {
+        "taskId": "lights-brightness",
+        "min": 1,
+        "max": 100,
+        "step": 5,
+        "unit": "%"
+      }
+    },
+    {
       "id": "volume",
       "type": "action",
       "label": "Volume",

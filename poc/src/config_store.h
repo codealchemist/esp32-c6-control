@@ -48,6 +48,15 @@ PushResult configApplyPushed(const String &json, String &resultJson);
 // loaded.
 JsonArrayConst configMenu();
 
+// Dashboard (optional config section): pages shown one after another, in
+// dashboard mode or from the "dashboard" action. Null when the config has none.
+constexpr size_t kDashboardMaxPages = 12;
+constexpr int kDashboardDefaultSeconds = 15;
+JsonObjectConst configDashboard();
+// A weather page name ("now", "today", "uv", "sun", "days", "alerts",
+// "overview") as the weather screen's page number; -1 if unknown.
+int dashboardWeatherPage(const String &name);
+
 // The "restoreDefaultConfig" action (§5.2): drop active.json so the next
 // boot recreates it from default_config.json. Caller reboots.
 bool configRestoreDefault();

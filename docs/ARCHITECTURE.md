@@ -568,6 +568,50 @@ Example param objects, one per type:
 { "key": "label", "type": "string", "maxLength": 16, "charset": "alnum", "default": "", "encoderAdjustable": true }
 ```
 
+### 5.2.2 Dashboard
+
+An optional `dashboard` section lists pages the panel shows one after
+another, each for its `seconds` (3-3600, default 15; one page just stays up):
+
+```json
+"dashboard": {
+  "refreshMinutes": 10,
+  "hideHeader": true,
+  "pages": [
+    { "show": "weather", "page": "overview", "seconds": 20 },
+    { "show": "weather", "page": "uv", "seconds": 10 },
+    { "show": "item", "item": "spotify-player", "seconds": 15 },
+    { "show": "device", "page": "connection", "seconds": 10 }
+  ]
+}
+```
+
+- **Pages** (up to 12): weather `overview`, `now`, `today`, `uv`, `sun`,
+  `days` or `alerts`; an `item` that is a `player` or a `level` in this
+  config's menu (shown read-only); device details `connection` or `device`.
+  The **Overview** is only shown here: now (icon, temperature, condition),
+  today's max / min and rain on the left, the UV now (large, in its colour)
+  and today's max on the right, and a strip in the worst alert's colour along
+  the bottom while an alert is active.
+- **Data** is re-read when a page comes up if it's older than
+  `refreshMinutes` (1-120, default 10), and on that schedule while a single
+  page stays up. New weather alerts still pop up at once.
+- **Two ways in.** A `"dashboard"` action item opens it from the menu (back,
+  BOOT or swipe down closes it; the knob or a swipe steps pages; pushing the
+  knob on the player plays / pauses). Or **dashboard mode**, a per-device
+  setting from the console sent as `{"action":"dashboard","value":true}` on
+  `cmd` (with the alias, when the panel comes online): the panel boots into
+  the dashboard, BOOT opens the menu, and after 30 s without input it's back
+  on the dashboard. The setting is kept in NVS.
+- **`hideHeader`** (default false): no title bar (back button, title, page
+  dots). Each page's content is centred on the full 172 px height instead;
+  an alert strip stays at the bottom.
+- The screen stays on while the dashboard runs (the dim / off timeouts
+  resume when it closes).
+
+The firmware and the Core both check the section; a config without one has
+no dashboard (the action then says so).
+
 ### 5.3 Config lifecycle
 
 1. **Build time**: `data/default_config.json` is part of the LittleFS image

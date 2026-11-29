@@ -31,3 +31,8 @@ void menuWeatherAlerts(JsonVariantConst push);
 // The panel's alias from the Core ("" = none): saved and shown in the home
 // header.
 void menuSetAlias(const String &alias);
+
+// Dashboard mode from the Core ({ "action": "dashboard", "value": bool }):
+// the panel shows its config's dashboard pages instead of the menu, and goes
+// back to them after 30 s idle.
+void menuSetDashboardMode(bool on);

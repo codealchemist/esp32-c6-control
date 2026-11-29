@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 
+#include <map>
 #include <set>
 #include <vector>
 
@@ -58,6 +59,7 @@ struct Validator {
   ConfigSummary &s;
   bool printTree = true;
   std::set<String> ids;
+  std::map<String, String> types;  // id -> node type, for the dashboard's item pages
   std::vector<String> firstErrors;  // reported back to the server on a push
 
   void error(const String &where, const String &msg) {
@@ -124,6 +126,7 @@ struct Validator {
 
     if (id.isEmpty()) error(where, "missing id");
     else if (!ids.insert(id).second) error(where, "duplicate id");
+    else types[id] = type;
     if (label.isEmpty()) error(where, "missing label");
 
     const char *icon = n["icon"] | static_cast<const char *>(nullptr);
@@ -257,7 +260,7 @@ struct Validator {
       if (action != "reprovision" && action != "restoreDefaultConfig" && action != "showAbout" &&
           action != "volume" && action != "phoneVolume" && action != "screenDim" &&
           action != "screenOff" && action != "switchSync" &&
-          action != "shortcut" && action != "weather") {
+          action != "shortcut" && action != "weather" && action != "dashboard") {
         error(where, "unknown action '" + action + "'");
       }
       detail = "action " + action;
@@ -277,6 +280,43 @@ struct Validator {
 
   // Structural problems that make the document unusable: these trigger the
   // fallback to the default. Node-level errors are reported but kept, so one
+  // The optional dashboard (after the menu, whose ids it refers to):
+  //   { "pages": [ { "show": "weather", "page": "overview", "seconds": 20 },
+  //                { "show": "item", "item": "<player or level id>", "seconds": 15 },
+  //                { "show": "device", "page": "connection" } ],
+  //     "refreshMinutes": 10 }
+  void checkDashboard(JsonVariantConst d) {
+    if (d.isNull()) return;
+    if (!d.is<JsonObjectConst>()) return error("dashboard", "must be an object");
+    JsonArrayConst pages = d["pages"];
+    if (pages.isNull() || pages.size() < 1 || pages.size() > kDashboardMaxPages) {
+      return error("dashboard", "pages must list 1 to " + String(kDashboardMaxPages) + " pages");
+    }
+    if (!d["hideHeader"].isNull() && !d["hideHeader"].is<bool>()) error("dashboard", "hideHeader must be true or false");
+    const int refresh = d["refreshMinutes"] | 10;
+    if (refresh < 1 || refresh > 120) error("dashboard", "refreshMinutes must be 1-120");
+    int i = 0;
+    for (JsonVariantConst p : pages) {
+      const String where = "dashboard/pages/" + String(i++);
+      const String show = p["show"] | "";
+      const String page = p["page"] | "";
+      const int secs = p["seconds"] | kDashboardDefaultSeconds;
+      if (secs < 3 || secs > 3600) error(where, "seconds must be 3-3600");
+      if (show == "weather") {
+        if (dashboardWeatherPage(page) < 0) error(where, "unknown weather page '" + page + "'");
+      } else if (show == "device") {
+        if (page != "connection" && page != "device") error(where, "device page must be connection or device");
+      } else if (show == "item") {
+        const String item = p["item"] | "";
+        auto t = types.find(item);
+        if (t == types.end()) error(where, "no menu item '" + item + "'");
+        else if (t->second != "player" && t->second != "level") error(where, "item must be a player or a level");
+      } else {
+        error(where, "show must be weather, item or device");
+      }
+    }
+  }
+
   // bad node is visible rather than silently replaced.
   bool checkRoot(JsonVariantConst root) {
     if (!root["configVersion"].is<int>() || root["configVersion"].as<int>() < 1) {
@@ -337,6 +377,7 @@ ConfigSummary configLoad() {
                 gSummary.fromDefault ? " (from default)" : "");
   Validator v{gSummary};
   for (JsonVariantConst n : doc["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
+  v.checkDashboard(doc["dashboard"]);
   Serial.printf("[Config] %d task(s), %d switch(es), %d folder(s), %d action(s), %d param(s); "
                 "%d error(s), %d warning(s)\n",
                 gSummary.tasks, gSummary.switches, gSummary.folders, gSummary.actions, gSummary.params,
@@ -410,6 +451,7 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     result["errors"].add(String("invalid JSON: ") + err.c_str());
   } else if (v.checkRoot(incoming)) {
     for (JsonVariantConst n : incoming["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
+    v.checkDashboard(incoming["dashboard"]);
     if (probe.errors == 0) outcome = PushResult::Applied;
   }
   result["configVersion"] = incoming["configVersion"] | 0;
@@ -424,7 +466,11 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     // this the device would reboot on every connect.
     String inMenu, curMenu;
     serializeJson(incoming["menu"], inMenu);
-    if (haveActive) serializeJson(active["menu"], curMenu);
+    serializeJson(incoming["dashboard"], inMenu);
+    if (haveActive) {
+      serializeJson(active["menu"], curMenu);
+      serializeJson(active["dashboard"], curMenu);
+    }
     if (haveActive && inMenu == curMenu &&
         (incoming["configVersion"] | 0) == (active["configVersion"] | 0)) {
       outcome = PushResult::Unchanged;
@@ -455,6 +501,14 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
 }
 
 JsonArrayConst configMenu() { return gActive["menu"].as<JsonArrayConst>(); }
+JsonObjectConst configDashboard() { return gActive["dashboard"].as<JsonObjectConst>(); }
+
+int dashboardWeatherPage(const String &name) {
+  static const char *kNames[] = {"now", "today", "uv", "sun", "days", "alerts", "overview"};
+  for (int i = 0; i < 7; i++)
+    if (name == kNames[i]) return i;
+  return -1;
+}
 
 bool configRestoreDefault() {
   // Removing active.json is enough: the next configLoad() recreates it from

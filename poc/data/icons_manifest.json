@@ -206,6 +206,12 @@
       "source": "sun",
       "license": "free-attribution",
       "file": "data/icons_src/icons8/icon_brightness.png"
+    },
+    {
+      "id": "icon_dashboard",
+      "source": "dashboard",
+      "license": "free-attribution",
+      "file": "data/icons_src/icons8/icon_dashboard.png"
     }
   ]
 }

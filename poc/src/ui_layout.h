@@ -49,6 +49,10 @@ UiView uiShow(const char *name, const char *text, const char *symbol = nullptr,
 lv_obj_t *uiBlankScreen(const char *name,
                         lv_screen_load_anim_t anim = LV_SCREEN_LOAD_ANIM_NONE);
 
+// The screen uiBlankScreen() made last (it may still be sliding in, so
+// lv_screen_active() isn't it yet).
+lv_obj_t *uiLastScreen();
+
 // Replaces the main text, re-evaluating whether it overflows.
 void uiSetText(const UiView &view, const String &text);
 

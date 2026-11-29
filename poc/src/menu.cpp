@@ -624,7 +624,12 @@ void onPageBack(lv_event_t *) { inputInject(InputEvent::ButtonPressShort); }
 
 // Header for single-control pages (Volume, Screen dimming): a small back
 // button top-left (sends BOOT's "back") and a grey title beside it.
+// Set while the dashboard draws a page with its header hidden: no back
+// button, title or page dots (the dashboard then centres the content).
+bool gHideHeader = false;
+
 void makePageHeader(lv_obj_t *scr, const String &title) {
+  if (gHideHeader) return;
   lv_obj_t *back = lv_button_create(scr);
   lv_obj_set_size(back, 56, 40);
   lv_obj_set_pos(back, 6, 6);
@@ -1170,6 +1175,8 @@ void timeoutScreen(const TimeoutSetting &t, JsonObjectConst node, const String &
 
 void shortcutPickerScreen(const String &title);  // Shortcut button section, below
 void weatherScreen();                            // Weather section, below
+void dashboardScreen(bool asHome);               // Dashboard section, below
+bool dashboardDue();
 
 // --- Local actions (§5.2) -------------------------------------------------------
 
@@ -1184,6 +1191,8 @@ void runAction(JsonObjectConst node) {
     timeoutScreen(kOffSetting, node, node["label"] | "Screen off");
   } else if (action == "weather") {
     weatherScreen();
+  } else if (action == "dashboard") {
+    dashboardScreen(false);
   } else if (action == "shortcut") {
     shortcutPickerScreen(node["label"] | "Shortcut button");
   } else if (action == "switchSync") {
@@ -1596,6 +1605,7 @@ lv_obj_t *wxIconImg(lv_obj_t *parent, const char *id, int32_t x, int32_t y, uint
 }
 
 void weatherPageDots(lv_obj_t *scr, int page, int pages) {
+  if (gHideHeader) return;
   for (int i = 0; i < pages; i++) {
     lv_obj_t *d = lv_obj_create(scr);
     lv_obj_remove_style_all(d);
@@ -1651,14 +1661,19 @@ int minutesBetween(const char *a, const char *b) {
   return (bh * 60 + bm) - (ah * 60 + am);
 }
 
-void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim) {
-  static const char *kTitles[kWxPages] = {"Weather", "Today", "UV index", "Sun", "3 days", "Alerts"};
+// Page kWxOverview is only shown by the dashboard: today's weather and UV on
+// one page. dots > 0: draw those page dots (the dashboard's) instead.
+constexpr int kWxOverview = kWxPages;
+
+void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, int dot = -1, int dots = 0) {
+  static const char *kTitles[kWxPages + 1] = {"Weather", "Today", "UV index", "Sun", "3 days", "Alerts", "Weather"};
   lv_obj_t *scr = uiBlankScreen("weather", anim);
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
   // Title only: a place name here ran into the page dots. The location is
   // named on the Alerts card ("No alerts for ...").
   makePageHeader(scr, kTitles[page]);
-  weatherPageDots(scr, page, kWxPages);
+  if (dots > 0) weatherPageDots(scr, dot, dots);
+  else if (page < kWxPages) weatherPageDots(scr, page, kWxPages);
   const lv_color_t grey = lv_palette_main(LV_PALETTE_GREY), white = lv_color_white();
   const lv_color_t warm = lv_palette_lighten(LV_PALETTE_ORANGE, 1), cool = lv_palette_lighten(LV_PALETTE_BLUE, 1);
 
@@ -1667,7 +1682,40 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim) {
     return;
   }
   JsonObjectConst now = r["now"];
-  if (page == 0) {  // Now
+  if (page == kWxOverview) {
+    // Left: now (icon, temperature, condition), then today's max / min and
+    // rain. Right: UV now, large in its colour, and today's UV max.
+    // Active alerts: a strip along the bottom in the worst alert's colour.
+    JsonObjectConst t = r["today"];
+    wxIconImg(scr, wxIcon(now["c"] | 0, (now["d"] | 1) == 1), 10, 38);
+    wxTemp(scr, now["t"] | 0, &lv_font_montserrat_48, white, 64, 34);
+    lv_obj_t *cond = wxLabel(scr, wxText(now["c"] | 0), &lv_font_montserrat_20, white, 12, 92);
+    lv_obj_set_width(cond, 160);
+    lv_label_set_long_mode(cond, LV_LABEL_LONG_DOT);
+    lv_obj_t *hi = wxTemp(scr, t["x"] | 0, &lv_font_montserrat_20, warm, 12, 120);
+    lv_obj_update_layout(hi);
+    lv_obj_t *sl = wxLabel(scr, "/", &lv_font_montserrat_20, grey, 12 + lv_obj_get_width(hi) + 12, 120);
+    lv_obj_update_layout(sl);
+    wxTemp(scr, t["n"] | 0, &lv_font_montserrat_20, cool, lv_obj_get_x(sl) + lv_obj_get_width(sl) + 6, 120);
+    wxCaption(scr, "icon_ic_rain", (String(t["r"] | 0) + "% rain").c_str(), lv_palette_main(LV_PALETTE_BLUE), 12, 146);
+    const float uv = r["uv"]["n"] | 0.0f, mx = r["uv"]["m"] | 0.0f;
+    wxCaption(scr, "icon_ic_uv", "UV now", grey, 186, 36);
+    wxLabel(scr, num1(uv), &lv_font_montserrat_48, uvColor(uv), 186, 58);
+    wxLabel(scr, uvLevel(uv), &lv_font_montserrat_20, uvColor(uv), 186, 112);
+    lv_obj_t *ml = wxLabel(scr, "Max", &lv_font_montserrat_20, grey, 186, 140);
+    lv_obj_update_layout(ml);
+    wxLabel(scr, num1(mx), &lv_font_montserrat_20, uvColor(mx), 186 + lv_obj_get_width(ml) + 8, 140);
+    int worst = 0;
+    if (activeAlertCount(&worst) > 0) {
+      lv_obj_t *strip = lv_obj_create(scr);
+      lv_obj_remove_style_all(strip);
+      lv_obj_set_size(strip, 320, 4);
+      lv_obj_set_pos(strip, 0, 168);
+      lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(strip, alertColor(worst), 0);
+      lv_obj_add_flag(strip, LV_OBJ_FLAG_USER_1);  // stays at the bottom (see dashCentre)
+    }
+  } else if (page == 0) {  // Now
     wxIconImg(scr, wxIcon(now["c"] | 0, (now["d"] | 1) == 1), 12, 58);
     wxTemp(scr, now["t"] | 0, &lv_font_montserrat_48, white, 70, 52);
     lv_obj_t *cond = wxLabel(scr, wxText(now["c"] | 0), &lv_font_montserrat_28, white, 12, 112);
@@ -1913,7 +1961,7 @@ struct DetailsPage {
   lv_obj_t *values[kDetailRows] = {};
 };
 
-DetailsPage drawDetailsPage(int page, lv_screen_load_anim_t anim) {
+DetailsPage drawDetailsPage(int page, lv_screen_load_anim_t anim, int dot = -1, int dots = 0) {
   static const char *kTitles[kDetailsPages] = {"Connection", "Device", "Restart"};
   static const char *kLabels[kDetailsPages][kDetailRows] = {
       {"Wi-Fi", "IP", "Signal", "MQTT", "Core"},
@@ -1924,7 +1972,8 @@ DetailsPage drawDetailsPage(int page, lv_screen_load_anim_t anim) {
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
   makePageHeader(scr, kTitles[page]);
 
-  for (int i = 0; i < kDetailsPages; i++) {  // page dots, top-right
+  if (dots > 0) weatherPageDots(scr, dot, dots);  // the dashboard's dots instead
+  for (int i = 0; i < kDetailsPages && dots <= 0; i++) {  // page dots, top-right
     lv_obj_t *d = lv_obj_create(scr);
     lv_obj_remove_style_all(d);
     lv_obj_set_size(d, 8, 8);
@@ -2656,6 +2705,13 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
         gAliasChanged = false;
         break;  // redraw the header
       }
+      // Dashboard mode: after 30 s idle (or at boot / when switched on) the
+      // dashboard takes over; folders close back to the top first.
+      if (dashboardDue()) {
+        if (!root) return;
+        dashboardScreen(true);
+        break;  // back on the menu: redraw it
+      }
       if (linkState() != drawnLink) {
         Serial.printf("[Menu] link: %s\n", linkState() == Link::Online     ? "online"
                                             : linkState() == Link::NoServer ? "no server"
@@ -2755,6 +2811,259 @@ void openNode(JsonObjectConst node, const String &path) {
   }
 }
 
+
+// --- Dashboard ------------------------------------------------------------------------
+//
+// The config's "dashboard" pages, one after another, each for its "seconds":
+// weather pages (including the Overview), a player or level item (read-only
+// here), and the device details pages. Data is re-read when a page comes up
+// if it's older than refreshMinutes, and while a single page stays up.
+//
+// Two ways in: the "dashboard" action (back closes it), or dashboard mode, a
+// per-device setting from the console: the panel then boots into it and
+// returns to it after 30 s without input; BOOT / back opens the menu.
+// The screen stays on while it runs. The encoder (or a swipe) steps pages.
+
+bool gDashboardEnter = false;            // dashboard mode: enter at the next chance
+bool gDashHideHeader = false;           // this dashboard's hideHeader
+constexpr uint32_t kDashboardIdleMs = 30000;
+
+bool dashboardDue() {
+  if (!settingsDashboardMode()) return false;
+  return gDashboardEnter || lv_display_get_inactive_time(nullptr) >= kDashboardIdleMs;
+}
+
+struct DashState {
+  JsonDocument wx;           // last weather snapshot ({} until read)
+  bool wxOk = false;
+  uint32_t wxAt = 0;         // millis() of that read, 0 = never
+  DetailsPage details;       // device pages: value labels
+  int detailsPage = -1;
+  uint32_t detailsAt = 0;
+  bool level = false;        // a level page is up (gLvl in use)
+  uint32_t levelAt = 0;
+};
+
+void dashFetchWeather(DashState &st) {
+  JsonDocument d;
+  st.wxOk = weatherAsk("weather", nullptr, d);
+  st.wxAt = millis();
+  if (st.wxOk) {
+    st.wx = d["result"];
+    setAlerts(st.wx["alerts"].as<JsonArrayConst>());
+  }
+  Serial.printf("[Dashboard] weather %s\n", st.wxOk ? "read" : "not available");
+}
+
+void dashDrawLevel(JsonObjectConst node, int dot, int dots, lv_screen_load_anim_t anim) {
+  lv_obj_t *scr = uiBlankScreen("dashboard-level", anim);
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+  makePageHeader(scr, node["label"] | "Level");
+  if (dots > 0) weatherPageDots(scr, dot, dots);
+  const int lo = node["level"]["min"] | 0, hi = node["level"]["max"] | 100;
+  gLvl = {};
+  gLvl.unit = node["level"]["unit"] | "";
+  gLvl.value = makePageValue(scr, "-");
+  gLvl.slider = makePageSlider(scr, lo, hi, (lo + hi) / 2);
+  lv_obj_add_state(gLvl.slider, LV_STATE_DISABLED);  // shown, not set, here
+  gLvl.hint = lv_label_create(scr);
+  lv_obj_set_width(gLvl.hint, 320 - 16);
+  lv_obj_set_style_text_align(gLvl.hint, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_long_mode(gLvl.hint, LV_LABEL_LONG_DOT);
+  lv_obj_align(gLvl.hint, LV_ALIGN_BOTTOM_MID, 0, -4);
+}
+
+void dashPollLevel(JsonObjectConst node, DashState &st, uint32_t refreshMs) {
+  if (gLvl.pending.isEmpty() && (!st.levelAt || millis() - st.levelAt >= refreshMs)) {
+    st.levelAt = millis();
+    if (netMqttIsConnected()) {
+      if (!gLvl.known) levelHint("Reading...");
+      sendLevel(node, -1);
+    } else {
+      levelHint("No server", true);
+    }
+  }
+  String reply;
+  if (!gLvl.pending.isEmpty() && appTakeTaskResult(gLvl.pending, reply)) {
+    gLvl.pending = "";
+    JsonDocument r;
+    deserializeJson(r, reply);
+    JsonVariantConst res = r["result"];
+    if (String(res["status"] | "") == "ok" && res["level"].is<int>()) {
+      gLvl.known = true;
+      lv_slider_set_value(gLvl.slider, res["level"].as<int>(), LV_ANIM_OFF);
+      levelShow(res["level"].as<int>());
+      levelHint(res["message"] | "");
+    } else {
+      levelHint(res["message"] | "No answer", true);
+    }
+  }
+}
+
+struct DashState;
+void dashDrawPage(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs, lv_screen_load_anim_t anim);
+
+// Header hidden: moves the page's content (everything on the screen but
+// objects flagged USER_1) so it sits centred on the full 172 px height.
+void dashCentre(lv_obj_t *scr) {
+  if (!scr) return;
+  lv_obj_update_layout(scr);
+  int32_t top = INT32_MAX, bottom = INT32_MIN;
+  const uint32_t n = lv_obj_get_child_count(scr);
+  for (uint32_t k = 0; k < n; k++) {
+    lv_obj_t *c = lv_obj_get_child(scr, k);
+    if (lv_obj_has_flag(c, LV_OBJ_FLAG_USER_1) || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+    top = std::min(top, lv_obj_get_y(c));
+    bottom = std::max(bottom, lv_obj_get_y(c) + lv_obj_get_height(c));
+  }
+  if (top == INT32_MAX) return;
+  const int32_t shift = (172 - (bottom - top)) / 2 - top;
+  for (uint32_t k = 0; k < n; k++) {
+    lv_obj_t *c = lv_obj_get_child(scr, k);
+    if (lv_obj_has_flag(c, LV_OBJ_FLAG_USER_1)) continue;
+    // The y style is the position, or the offset for aligned objects.
+    lv_obj_set_y(c, lv_obj_get_style_y(c, LV_PART_MAIN) + shift);
+  }
+}
+
+// Draws page i of the dashboard. Item pages are looked up in the menu.
+void dashDraw(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs, lv_screen_load_anim_t anim) {
+  gHideHeader = gDashHideHeader;
+  lv_obj_t *before = uiLastScreen();
+  dashDrawPage(pages, i, st, refreshMs, anim);
+  // Only a screen this draw made (a notice via uiShow isn't one).
+  if (gHideHeader && uiLastScreen() != before) dashCentre(uiLastScreen());
+  gHideHeader = false;
+}
+
+void dashDrawPage(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs, lv_screen_load_anim_t anim) {
+  JsonObjectConst pg = pages[i];
+  const String show = pg["show"] | "";
+  const int n = pages.size();
+  const int dots = n > 1 && n <= 8 ? n : 0;  // more would run into the title
+  gPlayerUi = {};
+  st.detailsPage = -1;
+  st.level = false;
+  if (show == "weather") {
+    if (!st.wxAt || millis() - st.wxAt >= refreshMs) dashFetchWeather(st);
+    const int wp = dashboardWeatherPage(pg["page"] | "");
+    drawWeatherPage(st.wxOk ? st.wx.as<JsonObjectConst>() : JsonObjectConst(), wp < 0 ? kWxOverview : wp, anim, i,
+                    dots);
+  } else if (show == "device") {
+    st.detailsPage = String(pg["page"] | "") == "device" ? 1 : 0;
+    st.details = drawDetailsPage(st.detailsPage, anim, i, dots);
+    fillDetailsPage(st.detailsPage, st.details, netMqttIsConnected() ? "connected" : "offline");
+    st.detailsAt = millis();
+  } else {
+    JsonObjectConst node = findNode(configMenu(), pg["item"] | "");
+    const String type = node["type"] | "";
+    if (type == "player") {
+      lv_obj_t *scr = uiBlankScreen("dashboard-player", anim);
+      lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+      makePageHeader(scr, node["label"] | "Player");
+      if (dots > 0) weatherPageDots(scr, i, dots);
+      drawPlayer(scr, node, false);
+      playerRefresh();
+    } else if (type == "level") {
+      dashDrawLevel(node, i, dots, anim);
+      st.level = true;
+      st.levelAt = 0;
+    } else {
+      const String msg = "Dashboard page " + String(i + 1) + ":\nno item '" + String(pg["item"] | "") + "'";
+      uiShow("dashboard-missing", msg.c_str(), LV_SYMBOL_WARNING);
+    }
+  }
+}
+
+void dashboardScreen(bool asHome) {
+  gDashboardEnter = false;
+  JsonObjectConst dash = configDashboard();
+  JsonArrayConst pages = dash["pages"];
+  if (pages.isNull() || pages.size() == 0) {
+    Serial.println("[Dashboard] this config has no dashboard pages");
+    uiShow("dashboard-empty", "No dashboard pages\nin this config", LV_SYMBOL_LIST);
+    // Shown until any input (or 30 s, so dashboard mode can't trap the panel).
+    const uint32_t t0 = millis();
+    while (millis() - t0 < kDashboardIdleMs) {
+      appPump();
+      if (inputPoll() != InputEvent::None) break;
+      delay(5);
+    }
+    return;
+  }
+  const uint32_t refreshMs = (uint32_t)(dash["refreshMinutes"] | 10) * 60000UL;
+  gDashHideHeader = dash["hideHeader"] | false;
+  const int n = pages.size();
+  Serial.printf("[Dashboard] %d page(s), refresh every %u min%s\n", n, (unsigned)(refreshMs / 60000),
+                asHome ? " (dashboard mode: BOOT opens the menu)" : "");
+
+  // Screen stays on while the dashboard runs.
+  displayNoteActivity();
+  displaySetAutoDim(0);
+  displaySetAutoOff(0);
+  displaySetBrightness(kBrightnessNormal);
+
+  DashState st;
+  int i = 0;
+  dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
+  uint32_t shownAt = millis();
+  takeSwipe();
+  gWxTappedAlert = -1;
+  auto step = [&](int delta) {
+    i = (i + delta + n) % n;
+    dashDraw(pages, i, st, refreshMs, delta > 0 ? LV_SCREEN_LOAD_ANIM_MOVE_LEFT : LV_SCREEN_LOAD_ANIM_MOVE_RIGHT);
+    shownAt = millis();
+  };
+
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    JsonObjectConst pg = pages[i];
+    const String show = pg["show"] | "";
+    if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      takeSwipe();
+      if (n > 1) step(ev == InputEvent::EncoderCW ? 1 : -1);
+    } else if (ev == InputEvent::EncoderPressShort) {
+      gWxTappedAlert = -1;
+      if (gPlayerUi.song) playerCommand(findNode(configMenu(), pg["item"] | ""), gPlayerCmd ? gPlayerCmd : "toggle");
+      gPlayerCmd = nullptr;
+    } else if (ev == InputEvent::ShortcutPress) {
+      inputInject(ev);
+      break;
+    } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
+      break;  // BOOT / back / swipe down: the menu (or wherever it was opened from)
+    }
+    if (asHome && !settingsDashboardMode()) break;  // switched off from the console
+
+    // Next page when this one's time is up.
+    const uint32_t secs = pg["seconds"] | kDashboardDefaultSeconds;
+    if (n > 1 && millis() - shownAt >= secs * 1000UL) step(1);
+
+    // Live data on the page that's up.
+    if (show == "weather") {
+      if (millis() - st.wxAt >= refreshMs || gAlertsChanged) {
+        if (millis() - st.wxAt >= refreshMs) dashFetchWeather(st);
+        gAlertsChanged = false;
+        dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
+      }
+    } else if (st.detailsPage >= 0 && millis() - st.detailsAt >= 1000) {
+      fillDetailsPage(st.detailsPage, st.details, netMqttIsConnected() ? "connected" : "offline");
+      st.detailsAt = millis();
+    } else if (st.level) {
+      dashPollLevel(findNode(configMenu(), pg["item"] | ""), st, refreshMs);
+    }
+    pollPlayer();
+    if (pollWeatherAlerts()) dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);  // a new alert was shown
+    delay(5);
+  }
+
+  gPlayerUi = {};
+  displaySetAutoDim(settingsDimAfterSec());
+  displaySetAutoOff(settingsOffAfterSec());
+  displayNoteActivity();  // the menu's idle timer starts now
+  Serial.println("[Dashboard] closed");
+}
+
 } // namespace
 
 void menuSetActiveScenes(JsonArrayConst names) {
@@ -2790,6 +3099,7 @@ void menuHome() {
     JsonDocument d;
     if (weatherAsk("weather", nullptr, d)) setAlerts(d["result"]["alerts"].as<JsonArrayConst>());
   }
+  if (settingsDashboardMode()) gDashboardEnter = true;  // boots into the dashboard
   showLevel(configMenu(), "Menu", true);
 }
 
@@ -2877,4 +3187,13 @@ void menuSetAlias(const String &alias) {
   settingsSetAlias(alias);
   Serial.println(alias.isEmpty() ? String("[Menu] alias cleared") : "[Menu] alias: " + alias);
   gAliasChanged = true;
+}
+
+// Dashboard mode from the console: saved; switching it on opens the
+// dashboard at the next chance, off closes it.
+void menuSetDashboardMode(bool on) {
+  if (on == settingsDashboardMode()) return;
+  settingsSetDashboardMode(on);
+  Serial.printf("[Menu] dashboard mode %s\n", on ? "on" : "off");
+  gDashboardEnter = on;
 }

@@ -381,6 +381,8 @@ void onlineService() {
       menuWeatherAlerts(doc.as<JsonVariantConst>());
     } else if (action == "alias") {
       menuSetAlias(String(doc["value"] | ""));
+    } else if (action == "dashboard") {
+      menuSetDashboardMode(doc["value"] | false);
     } else if (String(doc["action"] | "") == "scene_state") {
       menuSetActiveScenes(doc["active"].as<JsonArrayConst>());
     } else if (String(doc["action"] | "") == "task_result") {

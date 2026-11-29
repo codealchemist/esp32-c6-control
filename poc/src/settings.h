@@ -38,3 +38,8 @@ void settingsSetShortcut(const String &nodeId);
 // header so panels are easy to tell apart.
 String settingsAlias();
 void settingsSetAlias(const String &alias);
+
+// Dashboard mode (set from the console): boot into the config's dashboard
+// pages and return to them after 30 s without input.
+bool settingsDashboardMode();
+void settingsSetDashboardMode(bool on);

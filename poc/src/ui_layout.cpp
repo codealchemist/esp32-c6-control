@@ -201,9 +201,14 @@ lv_obj_t *makeText(lv_obj_t *area, int32_t y, bool scrolls) {
 
 } // namespace
 
+lv_obj_t *gLastScreen = nullptr;
+
 lv_obj_t *uiBlankScreen(const char *name, lv_screen_load_anim_t anim) {
-  return makeScreen(name, anim);
+  gLastScreen = makeScreen(name, anim);
+  return gLastScreen;
 }
+
+lv_obj_t *uiLastScreen() { return gLastScreen; }
 
 void uiSetText(const UiView &view, const String &text) {
   lv_obj_t *label = view.text;

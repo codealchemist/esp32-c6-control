@@ -117,6 +117,13 @@
       "action": "weather"
     },
     {
+      "id": "dashboard",
+      "type": "action",
+      "label": "Dashboard",
+      "icon": "icon_dashboard",
+      "action": "dashboard"
+    },
+    {
       "id": "messages",
       "type": "folder",
       "label": "Messages",
@@ -237,5 +244,13 @@
         }
       ]
     }
-  ]
+  ],
+  "dashboard": {
+    "refreshMinutes": 10,
+    "pages": [
+      { "show": "weather", "page": "overview", "seconds": 20 },
+      { "show": "weather", "page": "days", "seconds": 10 },
+      { "show": "item", "item": "spotify-player", "seconds": 15 }
+    ]
+  }
 }

@@ -57,6 +57,10 @@ bool provisioningIsProvisioned();
 // stored by the Wi-Fi driver itself — see provisioning.cpp.
 void provisioningForceReset();
 
+// The QR text of the pairing in progress, or "" when there is none. Contains
+// the session's secret token: printed only when asked (serial key 'q').
+String provisioningPairingQr();
+
 // Blocks until Wi-Fi + MQTT config are both received and Wi-Fi is
 // confirmed connected, or a hard failure/timeout occurs.
 //

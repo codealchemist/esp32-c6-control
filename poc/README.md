@@ -225,6 +225,12 @@ serial monitor** — that clears the provisioning state and restarts. Works
 on any screen, and needs no button or encoder wired up. (Holding the
 dedicated button at boot does the same thing, if you have one attached.)
 
+**Pairing without scanning the screen** (the board without touch, or a
+screen you can't point a camera at): while the QR is up, **type `q`** in the
+serial monitor to print its text, then hand that to the provisioner or the
+gateway. The QR carries the pairing's secret token, so it's never written to
+the log on its own, and the session keys aren't printed at all.
+
 **Re-downloading an icon** needs no special task or env var — delete its
 PNG under `data/icons_src/icons8/` and hit Build.
 

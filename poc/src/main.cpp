@@ -80,6 +80,7 @@ void serialKey(char c) {
     //   h / H  swipe left / right (simulated touch)
     //   C      tap the Volume page's phone/computer switch (simulated touch)
     //   k      the shortcut button    p  print input pin levels
+    //   q      print the pairing QR (only while pairing; it holds the token)
     if (c == '+') {
       inputInject(InputEvent::EncoderCW);
     } else if (c == '-') {
@@ -119,6 +120,10 @@ void serialKey(char c) {
       }
       Serial.printf("[Scan] %d network(s)\n", n < 0 ? 0 : n);
       WiFi.scanDelete();
+    } else if (c == 'q' || c == 'Q') {
+      const String qr = provisioningPairingQr();
+      Serial.println(qr.isEmpty() ? String("[Serial] 'q' — no pairing in progress")
+                                  : "[Serial] pairing QR: " + qr);
     } else if (c == 'r' || c == 'R') {
       Serial.println("[Serial] 'r' — clearing provisioning state, restarting...");
       provisioningForceReset();
@@ -297,8 +302,7 @@ void showProvisioningScreen(const String &qrPayload) {
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(label, LV_ALIGN_RIGHT_MID, -6, 0);
 
-  Serial.println("[Provisioning] QR ready:");
-  Serial.println(qrPayload);
+  Serial.println("[Provisioning] QR ready");
 
   displayTick();
 }
@@ -516,7 +520,11 @@ void loop() {
   } else {
     bool ok = provisioningRun([](const String &qr) { showProvisioningScreen(qr); },
                                [](const String &status) { showConnectingScreen(status); },
-                               []() { displayTick(); }, mqttCfg, 180000 /* 3 min */);
+                               []() {
+                                 displayTick();
+                                 serialCommandPoll();  // 'q' (pairing QR) and 'r' work while pairing
+                               },
+                               mqttCfg, 180000 /* 3 min */);
     // Unconditional: showProvisioningScreen() dimmed the backlight, and every
     // path out of provisioningRun() — success, failure, timeout — leaves the
     // QR screen behind.

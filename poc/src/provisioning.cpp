@@ -656,6 +656,11 @@ MqttProvisionedConfig provisioningLoadStoredMqttConfig() {
   return cfg;
 }
 
+// The QR of the pairing in progress ("" when none), for the serial key 'q'.
+static String gPairingQr;
+
+String provisioningPairingQr() { return gPairingQr; }
+
 bool provisioningRun(const std::function<void(const String &qrPayload)> &onQrReady,
                       const std::function<void(const String &status)> &onStatus,
                       const std::function<void()> &onTick,
@@ -751,14 +756,12 @@ bool provisioningRun(const std::function<void(const String &qrPayload)> &onQrRea
   String qr = String("P2:") + macHex + ":" + prov_crypto::base64UrlEncode(token, sizeof(token));
 
   Serial.println("[Prov] advertising as " + serviceName);
-  Serial.println("[Prov] QR: " + qr);
-  // Session secrets in the clear on the serial console. Acceptable only
-  // because this is a bring-up POC and the token is single-use and already
-  // displayed on screen — but this must not survive into production
-  // firmware. Printed so a client that fails to authenticate can be compared
-  // key-for-key instead of guessed at.
-  Serial.println("[Prov] k_c2d: " + toHex(gSession.kC2D, prov_crypto::kKeyLen));
-  Serial.println("[Prov] k_d2c: " + toHex(gSession.kD2C, prov_crypto::kKeyLen));
+  // The QR carries the session's token, so it isn't logged: logs get copied
+  // and shared. The session keys never are. For a board whose screen can't
+  // be scanned, the serial key 'q' prints the QR on request: someone at the
+  // serial port has the board in hand, which is what the QR proves anyway.
+  Serial.println("[Prov] QR on screen (serial key 'q' prints it here)");
+  gPairingQr = qr;
   if (onQrReady) onQrReady(qr);
 
   const uint32_t start = millis();
@@ -872,6 +875,7 @@ bool provisioningRun(const std::function<void(const String &qrPayload)> &onQrRea
   // rely on the stack being reused, so a later heap dump can't recover them.
   memset(token, 0, sizeof(token));
   memset(&gSession, 0, sizeof(gSession));
+  gPairingQr = "";
 
   if (success) {
     persistMqttConfig(gPendingMqttConfig);

@@ -39,7 +39,8 @@ void settingsSetShortcut(const String &nodeId);
 String settingsAlias();
 void settingsSetAlias(const String &alias);
 
-// Dashboard mode (set from the console): boot into the config's dashboard
-// pages and return to them after 30 s without input.
-bool settingsDashboardMode();
-void settingsSetDashboardMode(bool on);
+// Screen brightness when awake, 5-100 % (set from the console).
+uint8_t settingsBrightness();
+void settingsSetBrightness(uint8_t percent);
+// The backlight level (0-255) for a brightness percentage.
+uint8_t brightnessLevel(uint8_t percent);

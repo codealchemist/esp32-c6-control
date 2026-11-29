@@ -20,6 +20,12 @@ constexpr uint8_t kBrightnessDim = 12;
 
 void displaySetBrightness(uint8_t level);
 
+// The screen's normal (awake) brightness, 0-255; kBrightnessNormal until
+// set. Set from the console as a percentage (settingsBrightness()); applied
+// now unless the screen is dimmed or off, and on every wake.
+void displaySetNormalBrightness(uint8_t level);
+uint8_t displayNormalBrightness();
+
 // Dims the backlight after `seconds` with no touch, button or encoder input,
 // and turns the screen off (backlight 0 + panel sleep) after the off timeout
 // (0 = never, for either). Both stay disabled until called — the QR screen

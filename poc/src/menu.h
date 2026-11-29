@@ -32,7 +32,6 @@ void menuWeatherAlerts(JsonVariantConst push);
 // header.
 void menuSetAlias(const String &alias);
 
-// Dashboard mode from the Core ({ "action": "dashboard", "value": bool }):
-// the panel shows its config's dashboard pages instead of the menu, and goes
-// back to them after 30 s idle.
-void menuSetDashboardMode(bool on);
+// Screen brightness from the Core ({ "action": "brightness", "value": 5-100 }):
+// saved and applied (the awake level; dimming still dims).
+void menuSetBrightness(int percent);

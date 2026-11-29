@@ -2828,8 +2828,11 @@ bool gDashboardEnter = false;            // dashboard mode: enter at the next ch
 bool gDashHideHeader = false;           // this dashboard's hideHeader
 constexpr uint32_t kDashboardIdleMs = 30000;
 
+// Dashboard mode: the config's dashboard says "enabled": true.
+bool dashboardMode() { return configDashboard()["enabled"] | false; }
+
 bool dashboardDue() {
-  if (!settingsDashboardMode()) return false;
+  if (!dashboardMode()) return false;
   return gDashboardEnter || lv_display_get_inactive_time(nullptr) >= kDashboardIdleMs;
 }
 
@@ -3001,7 +3004,7 @@ void dashboardScreen(bool asHome) {
   displayNoteActivity();
   displaySetAutoDim(0);
   displaySetAutoOff(0);
-  displaySetBrightness(kBrightnessNormal);
+  displaySetBrightness(displayNormalBrightness());
 
   DashState st;
   int i = 0;
@@ -3033,7 +3036,6 @@ void dashboardScreen(bool asHome) {
     } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
       break;  // BOOT / back / swipe down: the menu (or wherever it was opened from)
     }
-    if (asHome && !settingsDashboardMode()) break;  // switched off from the console
 
     // Next page when this one's time is up.
     const uint32_t secs = pg["seconds"] | kDashboardDefaultSeconds;
@@ -3099,7 +3101,7 @@ void menuHome() {
     JsonDocument d;
     if (weatherAsk("weather", nullptr, d)) setAlerts(d["result"]["alerts"].as<JsonArrayConst>());
   }
-  if (settingsDashboardMode()) gDashboardEnter = true;  // boots into the dashboard
+  if (dashboardMode()) gDashboardEnter = true;  // boots into the dashboard
   showLevel(configMenu(), "Menu", true);
 }
 
@@ -3189,11 +3191,10 @@ void menuSetAlias(const String &alias) {
   gAliasChanged = true;
 }
 
-// Dashboard mode from the console: saved; switching it on opens the
-// dashboard at the next chance, off closes it.
-void menuSetDashboardMode(bool on) {
-  if (on == settingsDashboardMode()) return;
-  settingsSetDashboardMode(on);
-  Serial.printf("[Menu] dashboard mode %s\n", on ? "on" : "off");
-  gDashboardEnter = on;
+// Screen brightness from the console (5-100 %): saved and applied now.
+void menuSetBrightness(int percent) {
+  const uint8_t p = percent < 5 ? 5 : percent > 100 ? 100 : percent;
+  if (p != settingsBrightness()) settingsSetBrightness(p);
+  displaySetNormalBrightness(brightnessLevel(p));
+  Serial.printf("[Menu] brightness %u%%\n", p);
 }

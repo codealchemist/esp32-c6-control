@@ -202,13 +202,15 @@ void displaySimulateDrag(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_
                 (unsigned long)ms);
 }
 
+uint8_t gNormalLevel = kBrightnessNormal;
+
 void displayInit() {
 #ifdef PIN_RGB_LED
   rgbLedWrite(PIN_RGB_LED, 0, 0, 0);  // the plain board's RGB LED: off
 #endif
   gLcd.init();
   gLcd.setRotation(1); // landscape — see the offset/rotation note above
-  gLcd.setBrightness(kBrightnessNormal);
+  gLcd.setBrightness(gNormalLevel);
 
   lv_init();
   lv_tick_set_cb(lvglTickCb);
@@ -228,6 +230,12 @@ void displayInit() {
 }
 
 void displaySetBrightness(uint8_t level) { gLcd.setBrightness(level); }
+
+void displaySetNormalBrightness(uint8_t level) {
+  gNormalLevel = level;
+  if (gScreen == Screen::On) gLcd.setBrightness(level);
+}
+uint8_t displayNormalBrightness() { return gNormalLevel; }
 
 void displaySetAutoDim(uint32_t seconds) {
   gAutoDimMs = seconds * 1000;
@@ -249,7 +257,7 @@ bool displayNoteActivity() {
     lv_obj_invalidate(lv_screen_active());
   }
   gScreen = Screen::On;
-  gLcd.setBrightness(kBrightnessNormal);
+  gLcd.setBrightness(gNormalLevel);
   gWakeCount++;
   Serial.println("[Display] wake");
   return true;

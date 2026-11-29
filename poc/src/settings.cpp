@@ -10,7 +10,7 @@ constexpr const char *kVolTargetKey = "volTarget";
 constexpr const char *kSwitchSyncKey = "swSyncSec";
 constexpr const char *kShortcutKey = "shortcut";
 constexpr const char *kAliasKey = "alias";
-constexpr const char *kDashboardKey = "dashboard";
+constexpr const char *kBrightnessKey = "brightness";
 
 uint32_t getU(const char *key, uint32_t def) {
   Preferences p;
@@ -76,5 +76,9 @@ void settingsSetAlias(const String &alias) {
   gAlias = a;
 }
 
-bool settingsDashboardMode() { return getU(kDashboardKey, 0) == 1; }
-void settingsSetDashboardMode(bool on) { putU(kDashboardKey, on ? 1 : 0); }
+uint8_t settingsBrightness() {
+  const uint32_t v = getU(kBrightnessKey, 100);
+  return v < 5 ? 5 : v > 100 ? 100 : v;
+}
+void settingsSetBrightness(uint8_t percent) { putU(kBrightnessKey, percent); }
+uint8_t brightnessLevel(uint8_t percent) { return (uint8_t)((percent * 255 + 50) / 100); }

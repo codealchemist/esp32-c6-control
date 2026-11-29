@@ -304,6 +304,10 @@ provisioned to NVS separately, never stored in the JSON config alongside
   `switch` tiles are dimmed and a tap just shows the red cross (nothing is
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
+- **Brightness.** The screen's awake brightness, 5-100 %, set on the
+  panel's page in the console. The Core sends `{"action":"brightness",
+  "value":60}` on `cmd` when it's changed and when the panel comes online;
+  the panel keeps it in NVS. Dimming still dims to the dim level.
 - **Alias.** The name a panel has in the web console is shown on it too,
   to tell panels apart: the home header reads "uv" instead of "Online"
   (green Wi-Fi), or "uv - No server". The Core sends it as
@@ -575,6 +579,7 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
 
 ```json
 "dashboard": {
+  "enabled": true,
   "refreshMinutes": 10,
   "hideHeader": true,
   "pages": [
@@ -596,13 +601,12 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
 - **Data** is re-read when a page comes up if it's older than
   `refreshMinutes` (1-120, default 10), and on that schedule while a single
   page stays up. New weather alerts still pop up at once.
-- **Two ways in.** A `"dashboard"` action item opens it from the menu (back,
-  BOOT or swipe down closes it; the knob or a swipe steps pages; pushing the
-  knob on the player plays / pauses). Or **dashboard mode**, a per-device
-  setting from the console sent as `{"action":"dashboard","value":true}` on
-  `cmd` (with the alias, when the panel comes online): the panel boots into
-  the dashboard, BOOT opens the menu, and after 30 s without input it's back
-  on the dashboard. The setting is kept in NVS.
+- **Two ways in.** **Dashboard mode**, `"enabled": true`: the config is a
+  dashboard. The panel boots into it, BOOT opens the menu, and after 30 s
+  without input it's back on the dashboard. Without `enabled`, a
+  `"dashboard"` action item opens the pages from the menu (back, BOOT or
+  swipe down closes them; the knob or a swipe steps pages; pushing the knob
+  on the player plays / pauses), which suits touch and knob panels.
 - **`hideHeader`** (default false): no title bar (back button, title, page
   dots). Each page's content is centred on the full 172 px height instead;
   an alert strip stays at the bottom.

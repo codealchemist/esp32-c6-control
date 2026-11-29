@@ -22,6 +22,7 @@
 #include "phone_hid.h"
 #include "pins.h"
 #include "provisioning.h"
+#include "settings.h"
 #include "touch.h"
 #include "ui_layout.h"
 #include "app.h"
@@ -325,7 +326,7 @@ void showConnectingScreen(const String &status) {
     lv_obj_align(gConnectingLabel, LV_ALIGN_RIGHT_MID, -6, 0);
 
     // The QR is spent, so nothing needs the reduced backlight any more.
-    displaySetBrightness(kBrightnessNormal);
+    displaySetBrightness(displayNormalBrightness());
   }
 
   lv_label_set_text(gConnectingLabel, status.c_str());
@@ -381,8 +382,8 @@ void onlineService() {
       menuWeatherAlerts(doc.as<JsonVariantConst>());
     } else if (action == "alias") {
       menuSetAlias(String(doc["value"] | ""));
-    } else if (action == "dashboard") {
-      menuSetDashboardMode(doc["value"] | false);
+    } else if (action == "brightness") {
+      menuSetBrightness(doc["value"] | 100);
     } else if (String(doc["action"] | "") == "scene_state") {
       menuSetActiveScenes(doc["active"].as<JsonArrayConst>());
     } else if (String(doc["action"] | "") == "task_result") {
@@ -484,6 +485,7 @@ void setup() {
   // (PROVISIONING_PROTOCOL_V2.md §10) before anything depends on it.
   provisioningSelfTest();
 
+  displaySetNormalBrightness(brightnessLevel(settingsBrightness()));  // saved from the console
   displayInit();
   inputInit();
 
@@ -532,7 +534,7 @@ void loop() {
     // Unconditional: showProvisioningScreen() dimmed the backlight, and every
     // path out of provisioningRun() — success, failure, timeout — leaves the
     // QR screen behind.
-    displaySetBrightness(kBrightnessNormal);
+    displaySetBrightness(displayNormalBrightness());
     if (!ok) {
       Serial.println("[Status] Wi-Fi: provisioning failed or timed out");
       showStatusScreen("Pairing failed\nor timed out");

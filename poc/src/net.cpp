@@ -110,6 +110,15 @@ volatile bool gMqttConnected = false;  // current link state, tracks reconnects
 // Drives broker discovery (netMqttTakeMovedBroker).
 volatile uint32_t gOfflineSince = 0;
 volatile bool gMqttError = false;
+volatile bool gLoginRefused = false;  // since the client (re)started
+// netOutageSince(): when the broker link was lost (kept across the search's
+// client restarts), and when the Core said it went offline. 0 = fine.
+volatile uint32_t gLinkLostAt = 0;
+volatile uint32_t gCoreOfflineSince = 0;
+// The Core's presence, from its retained core/status ("online", or the
+// broker's last will "offline"). Unknown until it arrives on each connect.
+volatile CoreState gCoreState = CoreState::Unknown;
+const char *kCoreStatusTopic = "core/status";
 volatile bool gMqttEchoReceived = false;
 String gEchoTopic;
 
@@ -158,6 +167,8 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
     case MQTT_EVENT_CONNECTED:
       gMqttConnected = true;
       gOfflineSince = 0;
+      gLinkLostAt = 0;
+      gCoreOfflineSince = 0;
       // Subscriptions do not survive a reconnect on a clean session, so
       // (re)issue them on every CONNECTED, not just the first.
       if (gEchoTopic.length() > 0) esp_mqtt_client_subscribe(event->client, gEchoTopic.c_str(), 1);
@@ -168,6 +179,7 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
       if (gConfigTopic.length() > 0) {
         esp_mqtt_client_subscribe(event->client, gConfigTopic.c_str(), 1);
       }
+      if (gCommandsTopic.length() > 0) esp_mqtt_client_subscribe(event->client, kCoreStatusTopic, 1);
       // Presence: retained, so anyone subscribing later (the web console)
       // sees it at once; the broker replaces it with the last will
       // ("offline") if this connection drops.
@@ -181,10 +193,16 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
     case MQTT_EVENT_DISCONNECTED:
       if (gMqttConnected) Serial.println("[MQTT] disconnected - reconnecting in the background");
       gMqttConnected = false;
+      gCoreState = CoreState::Unknown;
+      gCoreOfflineSince = 0;
       if (!gOfflineSince) gOfflineSince = millis() | 1;
+      if (!gLinkLostAt) gLinkLostAt = millis() | 1;
       break;
     case MQTT_EVENT_ERROR:
       gMqttError = true;
+      // The broker answered but refused the login (vs. not answering at all).
+      if (event->error_handle && event->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
+        gLoginRefused = true;
       break;
     case MQTT_EVENT_DATA: {
       // A message larger than the client buffer arrives as several DATA
@@ -222,6 +240,15 @@ void mqttEventHandler(void *handler_args, esp_event_base_t base, int32_t event_i
       if (!first || event->topic_len == 0 || event->data_len != event->total_data_len) break;
       if (topicEquals(event, gEchoTopic)) {
         gMqttEchoReceived = true;
+      } else if (event->topic_len == (int)strlen(kCoreStatusTopic) &&
+                 memcmp(event->topic, kCoreStatusTopic, event->topic_len) == 0) {
+        // {"state":"online",...} / {"state":"offline"}; empty: retained clear.
+        const CoreState was = gCoreState;
+        const bool online = event->data_len > 0 && memmem(event->data, event->data_len, "\"online\"", 8);
+        gCoreState = event->data_len == 0 ? CoreState::Unknown : online ? CoreState::Online : CoreState::Offline;
+        if (gCoreState != CoreState::Offline) gCoreOfflineSince = 0;
+        else if (!gCoreOfflineSince) gCoreOfflineSince = millis() | 1;
+        if (gCoreState != was) Serial.printf("[MQTT] Core %s\n", online ? "online" : "offline");
       } else if (topicEquals(event, gCommandsTopic)) {
         const size_t n = min(static_cast<size_t>(event->data_len), kMaxCommandLen);
         portENTER_CRITICAL(&gCmdMux);
@@ -271,6 +298,8 @@ bool gKeepSearch = false;  // netMqttBegin() from the search itself: keep its st
 bool gMoveReady = false;   // logged in at a found broker: hand it to the app once
 String gOrigHost;          // where the client pointed when the search started
 uint16_t gOrigPort = 0;
+String gCoreAnswer;        // the Core that answered the last ask ("" = none)
+String gLastOutcome;       // how the last search ended ("" = none yet)
 
 int gAskSock = -1;
 int gAskSent = 0;
@@ -282,7 +311,7 @@ struct Probe {
   uint32_t startedAt = 0;
 };
 Probe gProbes[kScanParallel];
-uint32_t gScanNext = 0, gScanLast = 0, gScanSelf = 0;
+uint32_t gScanNext = 0, gScanLast = 0, gScanSelf = 0, gScanFirst = 0;
 int gScanRefused = 0, gScanTimedOut = 0, gScanNoSocket = 0;
 std::vector<String> gCandidates;  // "host" strings, all on gBrokerPort
 size_t gCandIdx = 0;
@@ -383,6 +412,7 @@ void pollAsk() {
       const String host = ipText(ntohl(from.sin_addr.s_addr));
       if (port && tls == gBrokerTls) {
         Serial.println("[MQTT] " + host + " answered: broker on port " + String(port));
+        gCoreAnswer = host;
         closeAsk();
         gCandidates = {host};
         beginTrying(port);
@@ -407,7 +437,7 @@ void startScan() {
   uint32_t mask = hostOrder(WiFi.subnetMask());
   if (mask < 0xFFFFFF00) mask = 0xFFFFFF00;  // wider subnets: just our /24
   const uint32_t net = ip & mask;
-  gScanNext = net + 1;
+  gScanNext = gScanFirst = net + 1;
   gScanLast = (net | ~mask) - 1;
   gScanSelf = ip;
   gCandidates.clear();
@@ -487,6 +517,7 @@ void pollScan() {
                 gScanNoSocket ? (", " + String(gScanNoSocket) + " waits for a socket").c_str() : "");
   if (gCandidates.empty()) {
     Serial.println("[MQTT] no broker found on the network - trying again in 60 s");
+    gLastOutcome = "no server found";
     gDisc = Disc::Idle;
     return;
   }
@@ -499,11 +530,18 @@ void tryNext() {
   while (gCandIdx < gCandidates.size()) {
     const String host = gCandidates[gCandIdx++];
     Serial.println("[MQTT] trying the broker at " + host + ":" + String(gCandPort));
+    gLoginRefused = false;
     restartClientAt(host, gCandPort);
     gTryAt = millis();
     return;
   }
-  Serial.println("[MQTT] no broker accepted the login - back to " + gOrigHost + ", trying again in 60 s");
+  if (gLoginRefused) {
+    Serial.println("[MQTT] no broker accepted the login - back to " + gOrigHost + ", trying again in 60 s");
+    gLastOutcome = "login refused";
+  } else {
+    Serial.println("[MQTT] the broker didn't answer - back to " + gOrigHost + ", trying again in 60 s");
+    gLastOutcome = "not answering";
+  }
   gCandidates.clear();
   gDisc = Disc::Idle;
   restartClientAt(gOrigHost, gOrigPort);
@@ -559,6 +597,7 @@ void discoveryPoll() {
   gLastDiscovery = now;
   gOrigHost = gBrokerHost;
   gOrigPort = gBrokerPort;
+  gCoreAnswer = "";
   Serial.println("[MQTT] broker not reachable at " + gBrokerHost + ":" + String(gBrokerPort) + " - searching");
   if (gScanOnly) {
     gScanOnly = false;
@@ -576,6 +615,8 @@ void netDiscoveryReset(const String &host, uint16_t port, bool tls) {
   discoveryCancel();
   gLastDiscovery = 0;
   gMoveReady = false;
+  gCoreAnswer = "";
+  gLastOutcome = "";
 }
 } // namespace
 
@@ -699,6 +740,51 @@ bool netMqttTryBroker(const String &host, uint16_t port, bool scanOnly) {
 
 void netMqttFindBroker() { gSearchNow = true; }
 
+NetSearch netSearchStatus() {
+  NetSearch r;
+  if (!gClient) return r;
+  const uint32_t now = millis();
+  const uint32_t since = gOfflineSince;
+  r.offlineMs = since ? now - since : 0;
+  r.savedHost = gDisc == Disc::Idle ? gBrokerHost : gOrigHost;
+  r.port = gDisc == Disc::Trying ? gCandPort : gBrokerPort;
+  r.coreHost = gCoreAnswer;
+  r.lastOutcome = gLastOutcome;
+  switch (gDisc) {
+    case Disc::Asking: r.phase = NetSearch::Asking; break;
+    case Disc::Scanning:
+      r.phase = NetSearch::Scanning;
+      r.scanTotal = (int)(gScanLast - gScanFirst) + 1;
+      r.scanDone = (int)(gScanNext - gScanFirst);
+      if (r.scanDone > r.scanTotal) r.scanDone = r.scanTotal;
+      break;
+    case Disc::Trying:
+      r.phase = NetSearch::Trying;
+      r.host = gBrokerHost;
+      break;
+    case Disc::Idle:
+      if (gMqttConnected) r.phase = NetSearch::Connected;
+      else if (!gLastDiscovery) {
+        r.phase = NetSearch::Saved;
+        r.nextSearchMs = r.offlineMs >= kDiscoverAfterMs ? 0 : kDiscoverAfterMs - r.offlineMs;
+      } else {
+        r.phase = NetSearch::Waiting;
+        const uint32_t ago = now - gLastDiscovery;
+        r.nextSearchMs = ago >= kDiscoverEveryMs ? 0 : kDiscoverEveryMs - ago;
+      }
+      break;
+  }
+  if (gMqttConnected) r.host = gBrokerHost;
+  return r;
+}
+
+uint32_t netOutageSince() {
+  if (!gClient) return 0;
+  return gMqttConnected ? gCoreOfflineSince : gLinkLostAt;
+}
+
+CoreState netCoreState() { return gMqttConnected ? gCoreState : CoreState::Unknown; }
+
 bool netMqttTakeMovedBroker(String &host, uint16_t &port) {
   if (!gMoveReady) return false;
   gMoveReady = false;
@@ -755,6 +841,7 @@ bool netMqttBegin(const String &host, uint16_t port, bool useTls, const String &
   if (!client) return false;
   esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, mqttEventHandler, nullptr);
   gOfflineSince = millis() | 1;
+  if (!gKeepSearch || !gLinkLostAt) gLinkLostAt = millis() | 1;
   esp_mqtt_client_start(client);
   gClient = client;
   netDiscoveryReset(host, port, useTls);

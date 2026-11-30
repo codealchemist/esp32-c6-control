@@ -1664,6 +1664,20 @@ lv_obj_t *wxTemp(lv_obj_t *parent, int value, const lv_font_t *font, lv_color_t 
   return l;
 }
 
+// What the home header shows: the server link needs Wi-Fi first, so a lost
+// Wi-Fi reads as "No Wi-Fi" rather than "No server"; with the broker up but
+// the Core down (its core/status says offline), "No Core".
+enum class Link { Online, NoCore, NoServer, NoWifi };
+
+Link linkState() {
+  if (netMqttIsConnected()) return netCoreState() == CoreState::Offline ? Link::NoCore : Link::Online;
+  return netWifiConnected() ? Link::NoServer : Link::NoWifi;
+}
+
+const char *linkText(Link l) {
+  return l == Link::Online ? "Online" : l == Link::NoCore ? "No Core" : l == Link::NoServer ? "No server" : "No Wi-Fi";
+}
+
 // Minutes between "HH:MM" strings, -1 if unusable.
 int minutesBetween(const char *a, const char *b) {
   int ah, am, bh, bm;
@@ -1688,7 +1702,8 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
   const lv_color_t warm = lv_palette_lighten(LV_PALETTE_ORANGE, 1), cool = lv_palette_lighten(LV_PALETTE_BLUE, 1);
 
   if (r.isNull()) {
-    wxLabel(scr, netMqttIsConnected() ? "No weather data" : "No server", &lv_font_montserrat_28, grey, 16, 90);
+    const Link l = linkState();
+    wxLabel(scr, l == Link::Online ? "No weather data" : linkText(l), &lv_font_montserrat_28, grey, 16, 90);
     return;
   }
   JsonObjectConst now = r["now"];
@@ -2209,20 +2224,12 @@ bool isFolder(JsonObjectConst n) {
   return String(n["type"] | "") == "folder" && String(n["binding"] | "") != "message_inbox";
 }
 
-// What the home header shows: the server link needs Wi-Fi first, so a lost
-// Wi-Fi reads as "No Wi-Fi" rather than "No server".
-enum class Link { Online, NoServer, NoWifi };
-
-Link linkState() {
-  if (netMqttIsConnected()) return Link::Online;
-  return netWifiConnected() ? Link::NoServer : Link::NoWifi;
-}
 
 // With an alias, the header leads with it: "uv" when online (the green Wi-Fi
 // says the rest), "uv - No server" otherwise.
 void showLinkState(lv_obj_t *label, Link l) {
   const String alias = settingsAlias();
-  const char *state = l == Link::Online ? "Online" : l == Link::NoServer ? "No server" : "No Wi-Fi";
+  const char *state = linkText(l);
   const String text = String(l == Link::NoWifi ? LV_SYMBOL_WARNING : LV_SYMBOL_WIFI) + "  " +
                       (alias.isEmpty() ? String(state) : l == Link::Online ? alias : alias + " - " + state);
   if (!alias.isEmpty()) {
@@ -2230,7 +2237,7 @@ void showLinkState(lv_obj_t *label, Link l) {
     lv_obj_set_width(label, 150);  // leaves room for the alert badge
   }
   const lv_palette_t c = l == Link::Online ? LV_PALETTE_GREEN
-                         : l == Link::NoServer ? LV_PALETTE_AMBER
+                         : l == Link::NoServer || l == Link::NoCore ? LV_PALETTE_AMBER
                                                : LV_PALETTE_RED;
   lv_label_set_text(label, text.c_str());
   lv_obj_set_style_text_color(label, lv_palette_main(c), 0);
@@ -2238,6 +2245,160 @@ void showLinkState(lv_obj_t *label, Link l) {
 
 // Set by menuSetAlias() (end of file): the home header redraws.
 bool gAliasChanged = false;
+
+// --- Connection screen ---------------------------------------------------------
+//
+// When the saved server stops answering for 20 s, the panel searches the
+// network for nodrige (net.h, broker discovery). Meanwhile this screen says
+// so: a spinner and a line each for Wi-Fi, the server (the MQTT broker) and
+// the Core. It also comes up when the broker is reachable but the Core says
+// it's down. Once everything is back it shows "Connected" briefly and closes;
+// any input closes it sooner (the panel works offline), and then it stays
+// away until the connection has been fine again and is lost again.
+constexpr uint32_t kConnScreenAfterMs = 20000;
+uint32_t gConnDismissed = 0;  // the outage (netOutageSince) the screen was closed for
+
+bool connectionOk() { return linkState() == Link::Online; }
+
+bool connectionScreenDue() {
+  const uint32_t since = netOutageSince();
+  if (!since || since == gConnDismissed) return false;
+  return millis() - since >= kConnScreenAfterMs;
+}
+
+enum class ConnRow { Ok, Busy, Bad };
+
+struct ConnUi {
+  lv_obj_t *title = nullptr, *spinner = nullptr, *hint = nullptr;
+  lv_obj_t *icon[3] = {}, *text[3] = {};
+};
+
+void connRow(ConnUi &u, int k, ConnRow st, const String &text) {
+  lv_label_set_text(u.icon[k], st == ConnRow::Ok ? LV_SYMBOL_OK : st == ConnRow::Busy ? LV_SYMBOL_REFRESH : LV_SYMBOL_CLOSE);
+  lv_obj_set_style_text_color(u.icon[k],
+                              lv_palette_main(st == ConnRow::Ok     ? LV_PALETTE_GREEN
+                                              : st == ConnRow::Busy ? LV_PALETTE_AMBER
+                                                                    : LV_PALETTE_RED),
+                              0);
+  lv_label_set_text(u.text[k], text.c_str());
+}
+
+void connFill(ConnUi &u) {
+  const NetSearch s = netSearchStatus();
+  const bool wifi = netWifiConnected();
+  const bool broker = s.phase == NetSearch::Connected;
+  const CoreState core = netCoreState();
+  const bool ok = wifi && broker && core != CoreState::Offline;
+
+  lv_label_set_text(u.title, ok ? "Connected" : broker ? "Waiting for the Core" : "Searching for nodrige");
+  if (ok) lv_obj_add_flag(u.spinner, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_remove_flag(u.spinner, LV_OBJ_FLAG_HIDDEN);
+
+  if (wifi) connRow(u, 0, ConnRow::Ok, "Wi-Fi: " + WiFi.localIP().toString());
+  else connRow(u, 0, ConnRow::Busy, "Wi-Fi: reconnecting...");
+
+  const String secs = String((s.nextSearchMs + 999) / 1000) + " s";
+  if (!wifi) connRow(u, 1, ConnRow::Bad, "Server: needs Wi-Fi");
+  else switch (s.phase) {
+    case NetSearch::Connected: connRow(u, 1, ConnRow::Ok, "Server: " + s.host); break;
+    case NetSearch::Saved:
+      connRow(u, 1, ConnRow::Busy, "Server: " + s.savedHost + " not answering" + (s.nextSearchMs ? ", search in " + secs : ""));
+      break;
+    case NetSearch::Asking: connRow(u, 1, ConnRow::Busy, "Server: asking the network..."); break;
+    case NetSearch::Scanning:
+      connRow(u, 1, ConnRow::Busy,
+              "Server: scanning the network " + String(s.scanTotal ? s.scanDone * 100 / s.scanTotal : 0) + "%");
+      break;
+    case NetSearch::Trying: connRow(u, 1, ConnRow::Busy, "Server: logging in at " + s.host); break;
+    case NetSearch::Waiting:
+      connRow(u, 1, ConnRow::Bad,
+              "Server: " + (s.lastOutcome.isEmpty()           ? String("not found")
+                            : s.lastOutcome == "not answering" ? s.savedHost + " not answering"
+                                                               : s.lastOutcome) +
+                  ", again in " + secs);
+      break;
+    case NetSearch::None: connRow(u, 1, ConnRow::Bad, "Server: not set up"); break;
+  }
+
+  if (broker) {
+    if (core == CoreState::Online) connRow(u, 2, ConnRow::Ok, "Core: online");
+    else if (core == CoreState::Offline) connRow(u, 2, ConnRow::Bad, "Core: not running on " + s.host);
+    else connRow(u, 2, ConnRow::Busy, "Core: waiting for it...");
+  } else if (!s.coreHost.isEmpty()) {
+    connRow(u, 2, ConnRow::Ok, "Core: answered from " + s.coreHost);
+  } else if (s.phase == NetSearch::Asking) {
+    connRow(u, 2, ConnRow::Busy, "Core: asking...");
+  } else if (s.phase == NetSearch::Scanning || s.phase == NetSearch::Trying || s.phase == NetSearch::Waiting) {
+    connRow(u, 2, ConnRow::Bad, "Core: no answer");
+  } else {
+    connRow(u, 2, ConnRow::Busy, "Core: needs the server");
+  }
+}
+
+void connectionScreen() {
+  Serial.println("[Menu] connection lost: showing the search for nodrige");
+  lv_obj_t *scr = uiBlankScreen("connection", LV_SCREEN_LOAD_ANIM_FADE_IN);
+  lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);  // a tap closes it, like a button
+  lv_obj_add_event_cb(scr, onHeaderClicked, LV_EVENT_CLICKED,
+                      reinterpret_cast<void *>(static_cast<intptr_t>(InputEvent::ButtonPressShort)));
+  ConnUi u;
+  u.title = lv_label_create(scr);
+  lv_obj_set_style_text_font(u.title, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(u.title, lv_color_white(), 0);
+  lv_obj_align(u.title, LV_ALIGN_TOP_MID, 0, 8);
+  u.spinner = lv_spinner_create(scr);
+  lv_obj_set_size(u.spinner, 44, 44);
+  lv_obj_set_pos(u.spinner, 14, 58);
+  lv_obj_remove_flag(u.spinner, LV_OBJ_FLAG_CLICKABLE);
+  for (int k = 0; k < 3; k++) {
+    u.icon[k] = lv_label_create(scr);
+    lv_obj_set_pos(u.icon[k], 70, 44 + k * 32);
+    u.text[k] = lv_label_create(scr);
+    lv_obj_set_pos(u.text[k], 92, 44 + k * 32);
+    lv_obj_set_width(u.text[k], 320 - 92 - 6);
+    lv_label_set_long_mode(u.text[k], LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(u.text[k], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(u.text[k], lv_color_white(), 0);
+  }
+  u.hint = lv_label_create(scr);
+  lv_label_set_text(u.hint, "Press a button to use the panel offline");
+  lv_obj_set_style_text_font(u.hint, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(u.hint, lv_palette_main(LV_PALETTE_GREY), 0);
+  lv_obj_align(u.hint, LV_ALIGN_BOTTOM_MID, 0, -6);
+  connFill(u);
+
+  uint32_t filledAt = millis(), okAt = 0;
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
+      if (!okAt) {
+        gConnDismissed = netOutageSince();
+        Serial.println("[Menu] connection screen closed: continuing offline");
+      }
+      break;
+    }
+    if (millis() - filledAt >= 250) {
+      connFill(u);
+      filledAt = millis();
+    }
+    if (connectionOk()) {
+      if (!okAt) {
+        okAt = millis();
+        connFill(u);
+        lv_obj_add_flag(u.hint, LV_OBJ_FLAG_HIDDEN);
+        Serial.println("[Menu] connected again");
+      } else if (millis() - okAt >= 1500) {
+        break;
+      }
+    } else {
+      okAt = 0;
+      lv_obj_remove_flag(u.hint, LV_OBJ_FLAG_HIDDEN);
+    }
+    delay(5);
+  }
+  displayNoteActivity();
+}
 
 // Tiles that need the Core (tasks, switches) are dimmed while it's unreachable.
 bool needsCore(JsonObjectConst n) {
@@ -2725,10 +2886,12 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
         dashboardScreen(true);
         break;  // back on the menu: redraw it
       }
+      if (connectionScreenDue()) {
+        connectionScreen();
+        break;  // redraw the menu
+      }
       if (linkState() != drawnLink) {
-        Serial.printf("[Menu] link: %s\n", linkState() == Link::Online     ? "online"
-                                            : linkState() == Link::NoServer ? "no server"
-                                                                            : "no Wi-Fi");
+        Serial.printf("[Menu] link: %s\n", linkText(linkState()));
         break;  // redraw: header text, and remote tiles dim or light up
       }
       delay(5);
@@ -2855,6 +3018,14 @@ bool dashboardDue() {
   return gDashboardEnter || lv_display_get_inactive_time(nullptr) >= kDashboardIdleMs;
 }
 
+// A read that failed (no server then) is tried again soon once the link is
+// back, not only at the next refresh: otherwise "No server" stays up for
+// the whole refresh time after the panel has reconnected.
+constexpr uint32_t kDashRetryMs = 10000;
+bool dashRetryDue(bool ok, uint32_t at) {
+  return !ok && linkState() == Link::Online && (!at || millis() - at >= kDashRetryMs);
+}
+
 struct DashState {
   JsonDocument wx;           // last weather snapshot ({} until read)
   bool wxOk = false;
@@ -2896,7 +3067,8 @@ void dashDrawLevel(JsonObjectConst node, int dot, int dots, lv_screen_load_anim_
 }
 
 void dashPollLevel(JsonObjectConst node, DashState &st, uint32_t refreshMs) {
-  if (gLvl.pending.isEmpty() && (!st.levelAt || millis() - st.levelAt >= refreshMs)) {
+  if (gLvl.pending.isEmpty() &&
+      (!st.levelAt || millis() - st.levelAt >= refreshMs || dashRetryDue(gLvl.known, st.levelAt))) {
     st.levelAt = millis();
     if (netMqttIsConnected()) {
       if (!gLvl.known) levelHint("Reading...");
@@ -2967,7 +3139,7 @@ void dashDrawPage(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs
   st.detailsPage = -1;
   st.level = false;
   if (show == "weather") {
-    if (!st.wxAt || millis() - st.wxAt >= refreshMs) dashFetchWeather(st);
+    if (!st.wxAt || millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt)) dashFetchWeather(st);
     const int wp = dashboardWeatherPage(pg["page"] | "");
     drawWeatherPage(st.wxOk ? st.wx.as<JsonObjectConst>() : JsonObjectConst(), wp < 0 ? kWxOverview : wp, anim, i,
                     dots);
@@ -3065,9 +3237,16 @@ void dashboardScreen(bool asHome) {
     if (autoRotate && n > 1 && millis() - shownAt >= secs * 1000UL) step(1);
 
     // Live data on the page that's up.
+    if (connectionScreenDue()) {
+      connectionScreen();
+      dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
+      shownAt = millis();
+      continue;
+    }
     if (show == "weather") {
-      if (millis() - st.wxAt >= refreshMs || gAlertsChanged) {
-        if (millis() - st.wxAt >= refreshMs) dashFetchWeather(st);
+      const bool fetch = millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt);
+      if (fetch || gAlertsChanged) {
+        if (fetch) dashFetchWeather(st);
         gAlertsChanged = false;
         dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
       }

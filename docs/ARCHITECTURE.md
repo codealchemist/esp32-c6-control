@@ -300,7 +300,7 @@ provisioned to NVS separately, never stored in the JSON config alongside
 - **Offline.** Once paired, the panel always boots to the menu: one
   foreground Wi-Fi attempt (8 s) and up to 4 s for the broker, then Wi-Fi
   and MQTT keep reconnecting in the background. The home header shows
-  Online / No server / No Wi-Fi. While the broker is unreachable, `task` and
+  Online / No Core / No server / No Wi-Fi. While the broker is unreachable, `task` and
   `switch` tiles are dimmed and a tap just shows the red cross (nothing is
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
@@ -337,6 +337,25 @@ provisioned to NVS separately, never stored in the JSON config alongside
   listens on the port, and the panel sends its login to each candidate
   (see §8); MQTT over TLS with a pinned Core certificate is the fix for that.
   Code: `poc/src/net.cpp` (`discoveryPoll`).
+- **Core presence.** The broker and the Core are separate processes (on the
+  Pi, separate services), so the broker answering doesn't mean the Core is
+  up. The Core publishes retained `core/status` `{"state":"online"}` when it
+  connects, `{"state":"offline"}` on a clean stop, and sets the same as its
+  last will. Panels subscribe to it (the broker lets devices read just that
+  topic besides their own). Unknown until it arrives, or with an older Core:
+  then the panel treats the Core as up.
+- **Connection screen.** 20 s into an outage (the broker link lost, or the
+  Core saying it's offline), the menu or the dashboard gives way to
+  "Searching for nodrige" (or "Waiting for the Core"): a spinner and a
+  line each for Wi-Fi (the panel's IP), the server (saved address not
+  answering / asking the network / scanning n% / logging in at / not found,
+  again in n s) and the Core (asking / answered from / no answer / online /
+  not running). When everything is back it shows "Connected" for 1.5 s and
+  returns. Any button or a tap closes it to use the panel offline; it then
+  stays away for the rest of that outage. Dashboard pages whose data failed
+  to load are read again 10 s after the link is back, not at the next
+  refresh. Code: `poc/src/menu.cpp` (`connectionScreen`), `netSearchStatus()`
+  / `netOutageSince()` in `net.cpp`.
 - **Weather (`"weather"` action).** A page set like Device details: Now
   (conditions, temperature, feels-like, humidity, wind, rain), UV (now and
   today's max, coloured on the WHO scale, with a tip), 3 days (icon, high/low,

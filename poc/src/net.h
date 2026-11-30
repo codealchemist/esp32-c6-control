@@ -124,5 +124,36 @@ bool netMqttTryBroker(const String &host, uint16_t port, bool scanOnly);
 // Searches now if the client is offline (instead of waiting 20 s).
 void netMqttFindBroker();
 
+// Where the connection stands, for the "Searching for nodrige" screen.
+struct NetSearch {
+  enum Phase {
+    None,       // no client
+    Connected,  // logged in at `host`
+    Saved,      // retrying the saved address; the search starts in nextSearchMs
+    Asking,     // broadcasting for the Core
+    Scanning,   // scanning the subnet: scanDone of scanTotal addresses
+    Trying,     // logging in at `host`
+    Waiting,    // the last search failed (lastOutcome); again in nextSearchMs
+  } phase = None;
+  String savedHost;    // the saved (or pre-search) address
+  uint16_t port = 0;
+  String host;         // Trying / Connected: that broker
+  String coreHost;     // the Core that answered this search's ask, if any
+  String lastOutcome;  // how the previous search ended, if one did
+  int scanDone = 0, scanTotal = 0;
+  uint32_t offlineMs = 0, nextSearchMs = 0;
+};
+NetSearch netSearchStatus();
+
+// The Core's presence while connected (its retained core/status): Unknown
+// until it arrives, or with a Core too old to publish it.
+enum class CoreState { Unknown, Online, Offline };
+CoreState netCoreState();
+
+// When the current outage started (millis(), never 0): the broker link lost,
+// or, while connected, the Core saying it's offline. 0 while all is well (or
+// with no client). The search's own client restarts don't reset it.
+uint32_t netOutageSince();
+
 // Stops and destroys the client, if any. Safe to call when none exists.
 void netMqttStop();

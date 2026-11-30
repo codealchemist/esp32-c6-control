@@ -354,7 +354,12 @@ provisioned to NVS separately, never stored in the JSON config alongside
   returns. Any button or a tap closes it to use the panel offline; it then
   stays away for the rest of that outage. Dashboard pages whose data failed
   to load are read again 10 s after the link is back, not at the next
-  refresh. Code: `poc/src/menu.cpp` (`connectionScreen`), `netSearchStatus()`
+  refresh. Weather pages without data show a spinner ("Loading weather...")
+  while the read is on its way (up to 20 s), while the Core is still
+  starting (the panel asks once its `core/status` says online), and through
+  the first 9 failed reads (~90 s: a Core that just started may need that
+  for its location and forecast); only then the Core's reason, or "No
+  weather data". A failed refresh keeps the last weather on screen. Code: `poc/src/menu.cpp` (`connectionScreen`), `netSearchStatus()`
   / `netOutageSince()` in `net.cpp`.
 - **Weather (`"weather"` action).** A page set like Device details: Now
   (conditions, temperature, feels-like, humidity, wind, rain), UV (now and

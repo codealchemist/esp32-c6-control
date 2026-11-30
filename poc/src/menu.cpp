@@ -1567,7 +1567,8 @@ lv_color_t uvColor(float uv) {
 String num1(float x) { return String(x, (x == (int)x) ? 0 : 1); }
 
 // Asks the Core for something weather-related and waits (pumping) up to 6s.
-bool weatherAsk(const char *taskId, const char *alertId, JsonDocument &out) {
+// Sends a weather task; its answer comes back by requestId (appTakeTaskResult).
+bool weatherSend(const char *taskId, const char *alertId, String &requestId) {
   if (!netMqttIsConnected()) return false;
   JsonDocument node, spec, extra;
   node["id"] = "weather";
@@ -1575,14 +1576,21 @@ bool weatherAsk(const char *taskId, const char *alertId, JsonDocument &out) {
   spec["qos"] = 1;
   spec["expectsResult"] = true;
   if (alertId) extra["id"] = alertId;
+  return publishTask(node.as<JsonObjectConst>(), spec.as<JsonObjectConst>(), extra.as<JsonObjectConst>(), requestId);
+}
+
+// The Core may fetch a fresh forecast before answering (seconds on a Pi), so
+// screens wait up to kWeatherWaitMs; the boot-time read, which blocks the
+// menu, waits less.
+constexpr uint32_t kWeatherWaitMs = 20000;
+
+// Asks and waits (pumping the app, so a spinner keeps turning).
+bool weatherAsk(const char *taskId, const char *alertId, JsonDocument &out, uint32_t waitMs = kWeatherWaitMs) {
   String requestId;
-  if (!publishTask(node.as<JsonObjectConst>(), spec.as<JsonObjectConst>(), extra.as<JsonObjectConst>(),
-                   requestId)) {
-    return false;
-  }
+  if (!weatherSend(taskId, alertId, requestId)) return false;
   const uint32_t start = millis();
   String json;
-  while (millis() - start < 6000) {
+  while (millis() - start < waitMs) {
     appPump();
     if (appTakeTaskResult(requestId, json)) {
       out.clear();
@@ -1689,6 +1697,19 @@ int minutesBetween(const char *a, const char *b) {
 // one page. dots > 0: draw those page dots (the dashboard's) instead.
 constexpr int kWxOverview = kWxPages;
 
+// A weather page without data yet: a spinner and "Loading weather...".
+void wxLoading(lv_obj_t *scr) {
+  lv_obj_t *sp = lv_spinner_create(scr);
+  lv_obj_set_size(sp, 32, 32);
+  lv_obj_set_pos(sp, 16, 82);
+  lv_obj_remove_flag(sp, LV_OBJ_FLAG_CLICKABLE);
+  wxLabel(scr, "Loading weather...", &lv_font_montserrat_20, lv_palette_main(LV_PALETTE_GREY), 60, 88);
+}
+
+// Set while the data for a page drawn with no data is still on its way.
+bool gWxLoading = false;
+String gWxError;  // shown instead of "No weather data" (the Core's reason)
+
 void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, int dot = -1, int dots = 0) {
   static const char *kTitles[kWxPages + 1] = {"Weather", "Today", "UV index", "Sun", "3 days", "Alerts", "Weather"};
   lv_obj_t *scr = uiBlankScreen("weather", anim);
@@ -1701,9 +1722,14 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
   const lv_color_t grey = lv_palette_main(LV_PALETTE_GREY), white = lv_color_white();
   const lv_color_t warm = lv_palette_lighten(LV_PALETTE_ORANGE, 1), cool = lv_palette_lighten(LV_PALETTE_BLUE, 1);
 
+  if (r.isNull() && gWxLoading) {
+    wxLoading(scr);
+    return;
+  }
   if (r.isNull()) {
     const Link l = linkState();
-    wxLabel(scr, l == Link::Online ? "No weather data" : linkText(l), &lv_font_montserrat_28, grey, 16, 90);
+    wxLabel(scr, l != Link::Online ? linkText(l) : gWxError.isEmpty() ? "No weather data" : gWxError.c_str(),
+            &lv_font_montserrat_28, grey, 16, 90);
     return;
   }
   JsonObjectConst now = r["now"];
@@ -1880,7 +1906,7 @@ void weatherScreen() {
   // Loading page first: the answer can take a moment.
   lv_obj_t *scr = uiBlankScreen("weather");
   makePageHeader(scr, "Weather");
-  wxLabel(scr, "Loading...", &lv_font_montserrat_20, lv_palette_main(LV_PALETTE_GREY), 16, 90);
+  if (netMqttIsConnected()) wxLoading(scr);
   displayTick();
   const bool ok = weatherAsk("weather", nullptr, d);
   JsonObjectConst r = ok ? d["result"].as<JsonObjectConst>() : JsonObjectConst();
@@ -3022,14 +3048,19 @@ bool dashboardDue() {
 // back, not only at the next refresh: otherwise "No server" stays up for
 // the whole refresh time after the panel has reconnected.
 constexpr uint32_t kDashRetryMs = 10000;
+constexpr int kDashLoadingTries = 9;  // ~90 s of retries before "No weather data"
 bool dashRetryDue(bool ok, uint32_t at) {
   return !ok && linkState() == Link::Online && (!at || millis() - at >= kDashRetryMs);
 }
 
 struct DashState {
   JsonDocument wx;           // last weather snapshot ({} until read)
-  bool wxOk = false;
-  uint32_t wxAt = 0;         // millis() of that read, 0 = never
+  bool wxOk = false;         // wx holds a snapshot
+  uint32_t wxAt = 0;         // millis() of the last read (or failed one), 0 = never
+  String wxPending;          // requestId of the read on its way ("" = none)
+  uint32_t wxAskedAt = 0;
+  int wxFails = 0;           // failed reads in a row while there's no data yet
+  String wxError;            // the Core's message for the last failed read
   DetailsPage details;       // device pages: value labels
   int detailsPage = -1;
   uint32_t detailsAt = 0;
@@ -3037,15 +3068,56 @@ struct DashState {
   uint32_t levelAt = 0;
 };
 
-void dashFetchWeather(DashState &st) {
-  JsonDocument d;
-  st.wxOk = weatherAsk("weather", nullptr, d);
-  st.wxAt = millis();
-  if (st.wxOk) {
-    st.wx = d["result"];
-    setAlerts(st.wx["alerts"].as<JsonArrayConst>());
+// Asks for the weather without waiting: the page shows "Loading weather..."
+// (or the last snapshot) until dashPollWeather() takes the answer.
+bool dashAskWeather(DashState &st) {
+  if (!st.wxPending.isEmpty()) return false;
+  // The Core is still starting (or down): asking now would be lost. The
+  // page keeps loading; dashRetryDue() asks once it's online.
+  if (netMqttIsConnected() && netCoreState() == CoreState::Offline) {
+    st.wxAt = 0;  // ask as soon as it's online
+    return false;
   }
-  Serial.printf("[Dashboard] weather %s\n", st.wxOk ? "read" : "not available");
+  if (!weatherSend("weather", nullptr, st.wxPending)) {
+    st.wxPending = "";
+    st.wxAt = millis();
+    Serial.println("[Dashboard] weather not available (no server)");
+    return false;
+  }
+  st.wxAskedAt = millis();
+  return true;
+}
+
+// True when the read in progress ended (answer, error or timeout): redraw.
+// A failed refresh keeps the last snapshot on screen.
+bool dashPollWeather(DashState &st) {
+  if (st.wxPending.isEmpty()) return false;
+  String json;
+  if (appTakeTaskResult(st.wxPending, json)) {
+    JsonDocument d;
+    deserializeJson(d, json);
+    const bool ok = String(d["result"]["status"] | "") == "ok";
+    if (ok) {
+      st.wx = d["result"];
+      st.wxOk = true;
+      st.wxFails = 0;
+      setAlerts(st.wx["alerts"].as<JsonArrayConst>());
+    } else {
+      st.wxFails++;
+      st.wxError = d["result"]["message"] | "";
+    }
+    Serial.printf("[Dashboard] weather %s (%u ms)\n", ok ? "read" : String(d["result"]["message"] | "not available").c_str(),
+                  (unsigned)(millis() - st.wxAskedAt));
+  } else if (millis() - st.wxAskedAt >= kWeatherWaitMs) {
+    Serial.println("[Dashboard] weather: no answer");
+    st.wxFails++;
+    st.wxError = "";
+  } else {
+    return false;
+  }
+  st.wxPending = "";
+  st.wxAt = millis();
+  return true;
 }
 
 void dashDrawLevel(JsonObjectConst node, int dot, int dots, lv_screen_load_anim_t anim) {
@@ -3139,10 +3211,18 @@ void dashDrawPage(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs
   st.detailsPage = -1;
   st.level = false;
   if (show == "weather") {
-    if (!st.wxAt || millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt)) dashFetchWeather(st);
+    if (!st.wxAt || millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt)) dashAskWeather(st);
     const int wp = dashboardWeatherPage(pg["page"] | "");
+    // No data yet: keep loading while a read is on its way, the Core is still
+    // starting, or through the first few "not ready" answers (a Core that
+    // just started may need a minute for its location and forecast).
+    gWxLoading = !st.wxOk && linkState() != Link::NoServer && linkState() != Link::NoWifi &&
+                 st.wxFails < kDashLoadingTries;
+    gWxError = st.wxError;
     drawWeatherPage(st.wxOk ? st.wx.as<JsonObjectConst>() : JsonObjectConst(), wp < 0 ? kWxOverview : wp, anim, i,
                     dots);
+    gWxLoading = false;
+    gWxError = "";
   } else if (show == "device") {
     st.detailsPage = String(pg["page"] | "") == "device" ? 1 : 0;
     st.details = drawDetailsPage(st.detailsPage, anim, i, dots);
@@ -3243,10 +3323,13 @@ void dashboardScreen(bool asHome) {
       shownAt = millis();
       continue;
     }
+    const bool wxDone = dashPollWeather(st);  // also off the weather pages: the answer is taken
     if (show == "weather") {
-      const bool fetch = millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt);
-      if (fetch || gAlertsChanged) {
-        if (fetch) dashFetchWeather(st);
+      const bool fetch = st.wxPending.isEmpty() && (millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt));
+      if (fetch) dashAskWeather(st);
+      // Redraw when an answer lands (or a read gives up) and when alerts
+      // change; while loading, the spinner is already up.
+      if (wxDone || gAlertsChanged) {
         gAlertsChanged = false;
         dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
       }
@@ -3299,9 +3382,10 @@ void menuHome() {
   // need it before any scenes page has been opened.
   if (netMqttIsConnected()) requestSceneState();
   // Current weather alerts for the header badge (no page shown).
-  {
+  // (In dashboard mode the dashboard reads it at once anyway.)
+  if (!dashboardMode()) {
     JsonDocument d;
-    if (weatherAsk("weather", nullptr, d)) setAlerts(d["result"]["alerts"].as<JsonArrayConst>());
+    if (weatherAsk("weather", nullptr, d, 3000)) setAlerts(d["result"]["alerts"].as<JsonArrayConst>());
   }
   if (dashboardMode()) gDashboardEnter = true;  // boots into the dashboard
   showLevel(configMenu(), "Menu", true);

@@ -300,7 +300,7 @@ provisioned to NVS separately, never stored in the JSON config alongside
 - **Offline.** Once paired, the panel always boots to the menu: one
   foreground Wi-Fi attempt (8 s) and up to 4 s for the broker, then Wi-Fi
   and MQTT keep reconnecting in the background. The home header shows
-  Online / No Core / No server / No Wi-Fi. While the broker is unreachable, `task` and
+  Online / No Core / No MQTT / No Wi-Fi. While the broker is unreachable, `task` and
   `switch` tiles are dimmed and a tap just shows the red cross (nothing is
   queued, §6.3); local actions, folders and the phone volume keep working.
   Everything lights up again on reconnect, with no reboot.
@@ -310,7 +310,7 @@ provisioned to NVS separately, never stored in the JSON config alongside
   the panel keeps it in NVS. Dimming still dims to the dim level.
 - **Alias.** The name a panel has in the web console is shown on it too,
   to tell panels apart: the home header reads "uv" instead of "Online"
-  (green Wi-Fi), or "uv - No server". The Core sends it as
+  (green Wi-Fi), or "uv - No MQTT". The Core sends it as
   `{"action":"alias","value":"uv"}` on `cmd` when the panel comes online
   (or is first heard from after a Core restart) and whenever it's renamed;
   `""` clears it. The panel keeps it in NVS, so it shows offline too, and

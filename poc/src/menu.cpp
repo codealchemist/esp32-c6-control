@@ -855,7 +855,7 @@ void volumeScreen(JsonObjectConst node) {
       if (phone && !online) lv_obj_add_state(gVol.toggle, LV_STATE_DISABLED);
       else lv_obj_remove_state(gVol.toggle, LV_STATE_DISABLED);
       if (phone && !paired) showHint(String("Pair '") + phoneHidName() + "' on your phone");
-      else if (!phone && !online) showHint("No server - computer volume unavailable");
+      else if (!phone && !online) showHint("No MQTT - computer volume unavailable");
       else lv_obj_add_flag(gVol.hint, LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -993,7 +993,7 @@ void levelScreen(JsonObjectConst node) {
     levelHint("Reading...");
     sendLevel(node, -1);
   } else {
-    levelHint("No server", true);
+    levelHint("No MQTT", true);
   }
   Serial.printf("[Level] %s: drag the slider ('+'/'-' = encoder, %d per turn); back or 'b' closes\n",
                 label.c_str(), step);
@@ -1010,7 +1010,7 @@ void levelScreen(JsonObjectConst node) {
         levelHint("Reading...");
         sendLevel(node, -1);
       } else {
-        levelHint("No server", true);
+        levelHint("No MQTT", true);
       }
     }
 
@@ -1672,8 +1672,9 @@ lv_obj_t *wxTemp(lv_obj_t *parent, int value, const lv_font_t *font, lv_color_t 
   return l;
 }
 
-// What the home header shows: the server link needs Wi-Fi first, so a lost
-// Wi-Fi reads as "No Wi-Fi" rather than "No server"; with the broker up but
+// What the home header shows: the MQTT link (to the broker) needs Wi-Fi
+// first, so a lost Wi-Fi reads as "No Wi-Fi" rather than "No MQTT"; with the
+// broker up but
 // the Core down (its core/status says offline), "No Core".
 enum class Link { Online, NoCore, NoServer, NoWifi };
 
@@ -1683,7 +1684,7 @@ Link linkState() {
 }
 
 const char *linkText(Link l) {
-  return l == Link::Online ? "Online" : l == Link::NoCore ? "No Core" : l == Link::NoServer ? "No server" : "No Wi-Fi";
+  return l == Link::Online ? "Online" : l == Link::NoCore ? "No Core" : l == Link::NoServer ? "No MQTT" : "No Wi-Fi";
 }
 
 // Minutes between "HH:MM" strings, -1 if unusable.
@@ -2252,7 +2253,7 @@ bool isFolder(JsonObjectConst n) {
 
 
 // With an alias, the header leads with it: "uv" when online (the green Wi-Fi
-// says the rest), "uv - No server" otherwise.
+// says the rest), "uv - No MQTT" otherwise.
 void showLinkState(lv_obj_t *label, Link l) {
   const String alias = settingsAlias();
   const char *state = linkText(l);
@@ -2276,7 +2277,7 @@ bool gAliasChanged = false;
 //
 // When the saved server stops answering for 20 s, the panel searches the
 // network for nodrige (net.h, broker discovery). Meanwhile this screen says
-// so: a spinner and a line each for Wi-Fi, the server (the MQTT broker) and
+// so: a spinner and a line each for Wi-Fi, MQTT (the broker) and
 // the Core. It also comes up when the broker is reachable but the Core says
 // it's down. Once everything is back it shows "Connected" briefly and closes;
 // any input closes it sooner (the panel works offline), and then it stays
@@ -2324,26 +2325,32 @@ void connFill(ConnUi &u) {
   else connRow(u, 0, ConnRow::Busy, "Wi-Fi: reconnecting...");
 
   const String secs = String((s.nextSearchMs + 999) / 1000) + " s";
-  if (!wifi) connRow(u, 1, ConnRow::Bad, "Server: needs Wi-Fi");
+  if (!wifi) connRow(u, 1, ConnRow::Bad, "MQTT: needs Wi-Fi");
   else switch (s.phase) {
-    case NetSearch::Connected: connRow(u, 1, ConnRow::Ok, "Server: " + s.host); break;
+    case NetSearch::Connected: connRow(u, 1, ConnRow::Ok, "MQTT: " + s.host); break;
     case NetSearch::Saved:
-      connRow(u, 1, ConnRow::Busy, "Server: " + s.savedHost + " not answering" + (s.nextSearchMs ? ", search in " + secs : ""));
+      connRow(u, 1, ConnRow::Busy, "MQTT: " + s.savedHost + " not answering" + (s.nextSearchMs ? ", search in " + secs : ""));
       break;
-    case NetSearch::Asking: connRow(u, 1, ConnRow::Busy, "Server: asking the network..."); break;
+    case NetSearch::Asking: connRow(u, 1, ConnRow::Busy, "MQTT: asking the network..."); break;
     case NetSearch::Scanning:
       connRow(u, 1, ConnRow::Busy,
-              "Server: scanning the network " + String(s.scanTotal ? s.scanDone * 100 / s.scanTotal : 0) + "%");
+              "MQTT: scanning the network " + String(s.scanTotal ? s.scanDone * 100 / s.scanTotal : 0) + "%");
       break;
-    case NetSearch::Trying: connRow(u, 1, ConnRow::Busy, "Server: logging in at " + s.host); break;
+    case NetSearch::Trying: connRow(u, 1, ConnRow::Busy, "MQTT: logging in at " + s.host); break;
     case NetSearch::Waiting:
+      // The Core answered the search but its broker didn't: say so (the Core
+      // runs, the broker beside it doesn't).
+      if (!s.coreHost.isEmpty()) {
+        connRow(u, 1, ConnRow::Bad, "MQTT: broker on " + s.coreHost + " not answering, again in " + secs);
+        break;
+      }
       connRow(u, 1, ConnRow::Bad,
-              "Server: " + (s.lastOutcome.isEmpty()           ? String("not found")
+              "MQTT: " + (s.lastOutcome.isEmpty()           ? String("not found")
                             : s.lastOutcome == "not answering" ? s.savedHost + " not answering"
                                                                : s.lastOutcome) +
                   ", again in " + secs);
       break;
-    case NetSearch::None: connRow(u, 1, ConnRow::Bad, "Server: not set up"); break;
+    case NetSearch::None: connRow(u, 1, ConnRow::Bad, "MQTT: not set up"); break;
   }
 
   if (broker) {
@@ -2357,7 +2364,7 @@ void connFill(ConnUi &u) {
   } else if (s.phase == NetSearch::Scanning || s.phase == NetSearch::Trying || s.phase == NetSearch::Waiting) {
     connRow(u, 2, ConnRow::Bad, "Core: no answer");
   } else {
-    connRow(u, 2, ConnRow::Busy, "Core: needs the server");
+    connRow(u, 2, ConnRow::Busy, "Core: needs MQTT");
   }
 }
 
@@ -3045,7 +3052,7 @@ bool dashboardDue() {
 }
 
 // A read that failed (no server then) is tried again soon once the link is
-// back, not only at the next refresh: otherwise "No server" stays up for
+// back, not only at the next refresh: otherwise "No MQTT" stays up for
 // the whole refresh time after the panel has reconnected.
 constexpr uint32_t kDashRetryMs = 10000;
 constexpr int kDashLoadingTries = 9;  // ~90 s of retries before "No weather data"
@@ -3146,7 +3153,7 @@ void dashPollLevel(JsonObjectConst node, DashState &st, uint32_t refreshMs) {
       if (!gLvl.known) levelHint("Reading...");
       sendLevel(node, -1);
     } else {
-      levelHint("No server", true);
+      levelHint("No MQTT", true);
     }
   }
   String reply;

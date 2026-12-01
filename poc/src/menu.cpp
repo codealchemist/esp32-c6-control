@@ -1737,7 +1737,7 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
   if (page == kWxOverview) {
     // Left: now (icon, temperature, condition), then today's max / min and
     // rain. Right: UV now, large in its colour, and today's UV max.
-    // Active alerts: a strip along the bottom in the worst alert's colour.
+    // (Active alerts: the dashboard adds a strip along the bottom.)
     JsonObjectConst t = r["today"];
     wxIconImg(scr, wxIcon(now["c"] | 0, (now["d"] | 1) == 1), 10, 38);
     wxTemp(scr, now["t"] | 0, &lv_font_montserrat_48, white, 64, 34);
@@ -1757,16 +1757,6 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
     lv_obj_t *ml = wxLabel(scr, "Max", &lv_font_montserrat_20, grey, 186, 140);
     lv_obj_update_layout(ml);
     wxLabel(scr, num1(mx), &lv_font_montserrat_20, uvColor(mx), 186 + lv_obj_get_width(ml) + 8, 140);
-    int worst = 0;
-    if (activeAlertCount(&worst) > 0) {
-      lv_obj_t *strip = lv_obj_create(scr);
-      lv_obj_remove_style_all(strip);
-      lv_obj_set_size(strip, 320, 4);
-      lv_obj_set_pos(strip, 0, 168);
-      lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, 0);
-      lv_obj_set_style_bg_color(strip, alertColor(worst), 0);
-      lv_obj_add_flag(strip, LV_OBJ_FLAG_USER_1);  // stays at the bottom (see dashCentre)
-    }
   } else if (page == 0) {  // Now
     wxIconImg(scr, wxIcon(now["c"] | 0, (now["d"] | 1) == 1), 12, 58);
     wxTemp(scr, now["t"] | 0, &lv_font_montserrat_48, white, 70, 52);
@@ -1948,6 +1938,36 @@ void weatherScreen() {
   }
 }
 
+// A new alert, announced over whatever is up. Any input closes it (OK, a tap
+// or swipe anywhere, the knob, BOOT) and does only that: the input is used
+// up here, and whatever follows within a moment (a touch's release, a
+// bouncing BOOT) too, so BOOT doesn't also turn the dashboard's page.
+void alertNotice(const WeatherAlert &a) {
+  const UiView v = uiShow("weather-alert",
+                          (String(alertLevelName(a.level)) + " weather alert\n" + a.event + "\n" + alertWhen(a)).c_str(),
+                          LV_SYMBOL_WARNING, alertColor(a.level), {{"OK", InputEvent::EncoderPressShort}});
+  uiSetContentAction(v, InputEvent::EncoderPressShort);
+  lv_obj_add_event_cb(v.screen, [](lv_event_t *) { inputInject(InputEvent::EncoderPressShort); }, LV_EVENT_GESTURE,
+                      nullptr);
+  InputEvent ev;
+  while ((ev = waitAny(60000)) == InputEvent::None) {
+  }
+  if (ev == InputEvent::ShortcutPress) return;  // closed, and the shortcut runs (waitAny queued it again)
+  const uint32_t t0 = millis();
+  while (millis() - t0 < 300) {
+    appPump();
+    const InputEvent late = inputPoll();
+    if (late == InputEvent::ShortcutPress) {
+      inputInject(late);
+      break;
+    }
+    delay(5);
+  }
+  takeSwipe();
+  gWxTappedAlert = -1;
+  Serial.println("[Weather] alert notice closed");
+}
+
 // Home loop hook: announce new alerts (waking the screen).
 bool pollWeatherAlerts() {
   bool redraw = false;
@@ -1962,8 +1982,7 @@ bool pollWeatherAlerts() {
       if (a.id != id) continue;
       displayNoteActivity();
       Serial.printf("[Weather] new alert: %s (%s)\n", a.event.c_str(), alertLevelName(a.level));
-      notice("weather-alert", String(alertLevelName(a.level)) + " weather alert\n" + a.event + "\n" + alertWhen(a),
-             LV_SYMBOL_WARNING, alertColor(a.level));
+      alertNotice(a);
       redraw = true;
     }
   }
@@ -3073,7 +3092,157 @@ struct DashState {
   uint32_t detailsAt = 0;
   bool level = false;        // a level page is up (gLvl in use)
   uint32_t levelAt = 0;
+  int total = 0;             // pages shown: the config's, then one per active alert
+  std::vector<int> alerts;   // those alerts (indexes in gAlerts), in page order
+  int alertK = -1;           // the alert whose page is up (index in gAlerts), -1 = none
+  std::vector<std::pair<String, String>> heads;  // alert id -> headline ("" = couldn't read it)
+  String headPending, headFor;                   // the headline read on its way, and for which alert
+  uint32_t headAskedAt = 0;
 };
+
+// The active alerts' indexes in gAlerts, worst first.
+std::vector<int> activeAlerts() {
+  std::vector<int> v;
+  for (size_t k = 0; k < gAlerts.size(); k++) {
+    if ((int32_t)(millis() - gAlerts[k].endsAt) < 0) v.push_back((int)k);
+  }
+  std::stable_sort(v.begin(), v.end(), [](int x, int y) { return gAlerts[x].level > gAlerts[y].level; });
+  return v;
+}
+
+const String *dashHead(const DashState &st, const String &id) {
+  for (const auto &h : st.heads) {
+    if (h.first == id) return &h.second;
+  }
+  return nullptr;
+}
+
+// The Alerts page's headlines (task "weather-alert"), one read at a time,
+// while any alert is active. True when one arrived (redraw the page).
+bool dashPollHeads(DashState &st) {
+  if (!st.headPending.isEmpty()) {
+    String json;
+    String head;
+    if (appTakeTaskResult(st.headPending, json)) {
+      JsonDocument d;
+      deserializeJson(d, json);
+      if (String(d["result"]["status"] | "") == "ok") head = d["result"]["head"] | "";
+    } else if (millis() - st.headAskedAt < kWeatherWaitMs) {
+      return false;
+    }
+    st.heads.push_back({st.headFor, head});
+    Serial.printf("[Dashboard] alert %s headline %s\n", st.headFor.c_str(), head.isEmpty() ? "unavailable" : "read");
+    st.headPending = "";
+    return true;
+  }
+  if (linkState() != Link::Online) return false;
+  for (int k : activeAlerts()) {
+    if (dashHead(st, gAlerts[k].id)) continue;
+    st.headFor = gAlerts[k].id;
+    if (!weatherSend("weather-alert", st.headFor.c_str(), st.headPending)) {
+      st.headPending = "";
+      return false;
+    }
+    st.headAskedAt = millis();
+    return false;
+  }
+  return false;
+}
+
+// An icon for an alert, by its event's words (SMN's, in Spanish, or
+// English): {id, scale}. The 48 px weather icons, or a 24 px one doubled.
+std::pair<const char *, uint16_t> alertIcon(const String &event) {
+  String e = event;
+  e.toLowerCase();
+  auto has = [&](std::initializer_list<const char *> words) {
+    for (const char *w : words) {
+      if (e.indexOf(w) >= 0) return true;
+    }
+    return false;
+  };
+  if (has({"torment", "storm", "thunder", "granizo", "hail"})) return {"icon_wx_storm", 256};
+  if (has({"viento", "wind", "zonda", "gale"})) return {"icon_ic_wind", 512};
+  if (has({"nev", "snow", "nieve", "helada", "frost", "ice"})) return {"icon_wx_snow", 256};
+  if (has({"niebla", "fog", "humo", "smoke", "polvo", "dust"})) return {"icon_wx_fog", 256};
+  if (has({"calor", "heat", "alta"})) return {"icon_ic_tmax", 512};
+  if (has({"frio", "cold", "baja"})) return {"icon_ic_tmin", 512};
+  if (has({"lluvia", "rain", "precip", "inund", "flood"})) return {"icon_wx_rain", 256};
+  return {nullptr, 256};
+}
+
+// One alert's page, only in the dashboard and only while it's active: its
+// icon in a tile of its colour, the event large, its level and when, and its
+// headline. Pushing the knob (or tapping) opens its details.
+void dashDrawAlert(DashState &st, int k, int dot, int dots, lv_screen_load_anim_t anim) {
+  const WeatherAlert &a = gAlerts[k];
+  const lv_color_t col = alertColor(a.level);
+  lv_obj_t *scr = uiBlankScreen("dashboard-alert", anim);
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+  lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(scr, onWxAlertTap, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(k)));
+  makePageHeader(scr, String(alertLevelName(a.level)) + " alert");
+  if (dots > 0) weatherPageDots(scr, dot, dots);
+  const int32_t top = gHideHeader ? 6 : 42;
+
+  // Icon tile: the alert's colour, faint, with the icon in full colour.
+  lv_obj_t *tile = lv_obj_create(scr);
+  lv_obj_remove_style_all(tile);
+  lv_obj_set_size(tile, 64, 64);
+  lv_obj_set_pos(tile, 10, top);
+  lv_obj_set_style_radius(tile, 14, 0);
+  lv_obj_set_style_bg_opa(tile, LV_OPA_20, 0);
+  lv_obj_set_style_bg_color(tile, col, 0);
+  lv_obj_set_style_border_width(tile, 2, 0);
+  lv_obj_set_style_border_color(tile, col, 0);
+  lv_obj_remove_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+  const auto icon = alertIcon(a.event);
+  const lv_image_dsc_t *img = iconImage(icon.first);
+  if (img) {
+    lv_obj_t *o = lv_image_create(tile);
+    lv_image_set_src(o, img);
+    if (icon.second != 256) lv_image_set_scale(o, icon.second);
+    lv_obj_set_style_image_recolor(o, col, 0);
+    lv_obj_set_style_image_recolor_opa(o, LV_OPA_COVER, 0);
+    lv_obj_center(o);
+  } else {
+    lv_obj_t *w = lv_label_create(tile);
+    lv_label_set_text(w, LV_SYMBOL_WARNING);
+    lv_obj_set_style_text_font(w, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(w, col, 0);
+    lv_obj_center(w);
+  }
+
+  // Beside it: the event, large (two lines if it needs them), then when.
+  lv_obj_t *ev = wxLabel(scr, a.event, &lv_font_montserrat_28, lv_color_white(), 86, top - 2);
+  lv_obj_set_width(ev, 226);
+  lv_label_set_long_mode(ev, LV_LABEL_LONG_DOT);
+  lv_obj_update_layout(ev);
+  const bool twoLines = lv_obj_get_height(ev) > 40;
+  if (twoLines) lv_obj_set_height(ev, 64);  // two lines at most, then "..."
+  String when = alertWhen(a);  // "until 5 h" -> "Until 5 h"
+  when.setCharAt(0, toupper(when[0]));
+  lv_obj_t *wl = wxLabel(scr, when, &lv_font_montserrat_20, col, twoLines ? 10 : 86, twoLines ? top + 70 : top + 34);
+  lv_obj_set_width(wl, twoLines ? 300 : 226);
+  lv_label_set_long_mode(wl, LV_LABEL_LONG_DOT);
+
+  // Below: the headline, as much as fits.
+  const String *h = dashHead(st, a.id);
+  const bool reading = !h && st.headFor == a.id && !st.headPending.isEmpty();
+  const String head = h ? *h : reading ? String("Reading...") : String("");
+  if (!head.isEmpty()) {
+    const int32_t y = twoLines ? top + 96 : top + 72;
+    const int32_t bottom = 164;  // above the alert strip
+    lv_obj_t *hl = wxLabel(scr, head, &lv_font_montserrat_20, reading ? lv_palette_main(LV_PALETTE_GREY) : lv_color_white(),
+                           10, y);
+    lv_obj_set_width(hl, 300);
+    lv_label_set_long_mode(hl, LV_LABEL_LONG_DOT);
+    lv_obj_update_layout(hl);
+    const int32_t lineH = lv_font_get_line_height(&lv_font_montserrat_20);
+    const int32_t room = std::max<int32_t>(lineH, (bottom - y) / lineH * lineH);
+    if (lv_obj_get_height(hl) > room) lv_obj_set_height(hl, room);
+  }
+}
+
 
 // Asks for the weather without waiting: the page shows "Loading weather..."
 // (or the last snapshot) until dashPollWeather() takes the answer.
@@ -3207,17 +3376,34 @@ void dashDraw(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs, lv
   // Only a screen this draw made (a notice via uiShow isn't one).
   if (gHideHeader && uiLastScreen() != before) dashCentre(uiLastScreen());
   gHideHeader = false;
+  // While an alert is active: a strip along the bottom of every page, in the
+  // worst alert's colour (on an alert's own page, in that alert's).
+  int worst = 0;
+  if (uiLastScreen() != before && activeAlertCount(&worst) > 0) {
+    lv_obj_t *strip = lv_obj_create(uiLastScreen());
+    lv_obj_remove_style_all(strip);
+    lv_obj_set_size(strip, 320, 4);
+    lv_obj_set_pos(strip, 0, 168);
+    lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(strip, alertColor(st.alertK >= 0 ? gAlerts[st.alertK].level : worst), 0);
+    lv_obj_add_flag(strip, LV_OBJ_FLAG_USER_1);
+  }
 }
 
 void dashDrawPage(JsonArrayConst pages, int i, DashState &st, uint32_t refreshMs, lv_screen_load_anim_t anim) {
   JsonObjectConst pg = pages[i];
   const String show = pg["show"] | "";
-  const int n = pages.size();
+  const int n = st.total;
   const int dots = n > 1 && n <= 8 ? n : 0;  // more would run into the title
   gPlayerUi = {};
   st.detailsPage = -1;
   st.level = false;
-  if (show == "weather") {
+  st.alertK = i >= (int)pages.size() && i - (int)pages.size() < (int)st.alerts.size()
+                  ? st.alerts[i - pages.size()]
+                  : -1;
+  if (st.alertK >= 0) {
+    dashDrawAlert(st, st.alertK, i, dots, anim);
+  } else if (show == "weather") {
     if (!st.wxAt || millis() - st.wxAt >= refreshMs || dashRetryDue(st.wxOk, st.wxAt)) dashAskWeather(st);
     const int wp = dashboardWeatherPage(pg["page"] | "");
     // No data yet: keep loading while a read is on its way, the Core is still
@@ -3286,13 +3472,16 @@ void dashboardScreen(bool asHome) {
   displaySetBrightness(displayNormalBrightness());
 
   DashState st;
+  // While alerts are active, a page for each follows the config's pages.
+  st.alerts = activeAlerts();
+  st.total = n + (int)st.alerts.size();
   int i = 0;
   dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
   uint32_t shownAt = millis();
   takeSwipe();
   gWxTappedAlert = -1;
   auto step = [&](int delta) {
-    i = (i + delta + n) % n;
+    i = (i + delta + st.total) % st.total;
     dashDraw(pages, i, st, refreshMs, delta > 0 ? LV_SCREEN_LOAD_ANIM_MOVE_LEFT : LV_SCREEN_LOAD_ANIM_MOVE_RIGHT);
     shownAt = millis();
   };
@@ -3304,14 +3493,24 @@ void dashboardScreen(bool asHome) {
     const String show = pg["show"] | "";
     if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
       takeSwipe();
-      if (n > 1) step(ev == InputEvent::EncoderCW ? 1 : -1);
+      if (st.total > 1) step(ev == InputEvent::EncoderCW ? 1 : -1);
+    } else if (ev == InputEvent::EncoderPressShort && st.alertK >= 0) {
+      // This alert's details, then back here.
+      const int k = st.alertK;
+      gWxTappedAlert = -1;
+      if (k >= 0 && k < (int)gAlerts.size()) {
+        const WeatherAlert a = gAlerts[k];
+        weatherAlertDetail(a);
+      }
+      dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
+      shownAt = millis();
     } else if (ev == InputEvent::EncoderPressShort) {
       gWxTappedAlert = -1;
       if (gPlayerUi.song) playerCommand(findNode(configMenu(), pg["item"] | ""), gPlayerCmd ? gPlayerCmd : "toggle");
       gPlayerCmd = nullptr;
     } else if (ev == InputEvent::ButtonPressShort && !touchBackJustNow()) {
-      if (n > 1) step(1);  // BOOT: next page (with or without auto-rotation)
-      Serial.printf("[Dashboard] BOOT: page %d/%d\n", i + 1, n);
+      if (st.total > 1) step(1);  // BOOT: next page (with or without auto-rotation)
+      Serial.printf("[Dashboard] BOOT: page %d/%d\n", i + 1, st.total);
     } else if (ev == InputEvent::ShortcutPress) {
       inputInject(ev);
       break;
@@ -3321,7 +3520,31 @@ void dashboardScreen(bool asHome) {
 
     // Next page when this one's time is up (unless rotation is manual).
     const uint32_t secs = pg["seconds"] | kDashboardDefaultSeconds;
-    if (autoRotate && n > 1 && millis() - shownAt >= secs * 1000UL) step(1);
+    if (autoRotate && st.total > 1 && millis() - shownAt >= secs * 1000UL) step(1);
+
+    // Alerts began, changed or ended: their pages join or leave the rotation.
+    // An alert's page that's up stays up while it's active.
+    std::vector<int> act = activeAlerts();
+    bool same = act.size() == st.alerts.size();
+    for (size_t k = 0; same && k < act.size(); k++) same = gAlerts[act[k]].id == gAlerts[st.alerts[k]].id;
+    if (!same || gAlertsChanged) {
+      const String upId = st.alertK >= 0 && st.alertK < (int)gAlerts.size() ? gAlerts[st.alertK].id : String("");
+      st.alerts = act;
+      st.total = n + (int)act.size();
+      if (i >= n) {
+        i = 0;
+        for (size_t k = 0; k < act.size(); k++) {
+          if (gAlerts[act[k]].id == upId) i = n + (int)k;
+        }
+      }
+      if (!same) Serial.printf("[Dashboard] %u active alert(s): %d page(s)\n", (unsigned)act.size(), st.total);
+      if (!same || i >= n) {
+        gAlertsChanged = false;
+        dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
+        if (!same) shownAt = millis();
+      }
+    }
+    if (!st.alerts.empty() && dashPollHeads(st) && st.alertK >= 0) dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
 
     // Live data on the page that's up.
     if (connectionScreenDue()) {

@@ -621,11 +621,21 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
   config's menu (shown read-only); device details `connection` or `device`.
   The **Overview** is only shown here: now (icon, temperature, condition),
   today's max / min and rain on the left, the UV now (large, in its colour)
-  and today's max on the right, and a strip in the worst alert's colour along
-  the bottom while an alert is active.
+  and today's max on the right.
 - **Data** is re-read when a page comes up if it's older than
   `refreshMinutes` (1-120, default 10), and on that schedule while a single
-  page stays up. New weather alerts still pop up at once.
+  page stays up. New weather alerts still pop up at once; any input closes
+  the popup (OK, a tap or swipe anywhere, the knob, BOOT) and does nothing
+  else, so BOOT doesn't also turn the page.
+- **Alert pages.** While weather alerts are active, each gets a page after
+  the config's pages: an icon for the event (storm, wind, rain, snow, fog,
+  heat, cold; a warning sign otherwise) in a tile of the alert's colour, the
+  event in large type, when it starts or ends, and its headline. They're in
+  the rotation like the others (BOOT, the knob, swipes, and `autoRotate`,
+  for the default `seconds`) and leave it when the alert ends. Pushing the
+  knob (or tapping) opens the alert's details.
+- **Alert strip.** While an alert is active, every page has a strip along
+  the bottom in the worst alert's colour (on an alert's page, its own).
 - **Two ways in.** **Dashboard mode**, `"enabled": true`: the config is a
   dashboard. The panel boots into it, and after 30 s without input on the
   menu it's back on the dashboard. Without `enabled`, a `"dashboard"` action

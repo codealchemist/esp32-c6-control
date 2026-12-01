@@ -88,6 +88,7 @@ const char *nodeSymbol(JsonObjectConst n) {
     if (a == "volume" || a == "phoneVolume") return LV_SYMBOL_VOLUME_MAX;
     if (a == "screenDim") return LV_SYMBOL_EYE_CLOSE;
     if (a == "screenOff") return LV_SYMBOL_POWER;
+    if (a == "screenBrightness") return LV_SYMBOL_IMAGE;
     if (a == "switchSync") return LV_SYMBOL_REFRESH;
     if (a == "shortcut") return LV_SYMBOL_KEYBOARD;
     if (a == "weather") return LV_SYMBOL_EYE_OPEN;
@@ -1181,6 +1182,75 @@ void timeoutScreen(const TimeoutSetting &t, JsonObjectConst node, const String &
   }
 }
 
+// --- Screen brightness (local action "screenBrightness") ----------------------------
+//
+// The awake brightness, 5-100 % in steps of 5, applied as the slider moves.
+// Saved when the page closes, and reported to the Core (event "brightness"),
+// which keeps it for the console and sends it back when the panel comes online.
+
+constexpr int kBrightnessMin = 5;
+constexpr int kBrightnessStep = 5;
+
+struct BrightnessUi {
+  lv_obj_t *value = nullptr;
+  int percent = 100;
+};
+BrightnessUi gBright;
+
+void applyBrightness(int percent) {
+  gBright.percent = percent;
+  lv_label_set_text(gBright.value, (String(percent) + "%").c_str());
+  displaySetNormalBrightness(brightnessLevel(percent));
+  displaySetBrightness(brightnessLevel(percent));
+}
+
+void brightnessScreen(JsonObjectConst node, const String &label) {
+  KnobPage page(node);
+  lv_obj_t *scr = uiBlankScreen("brightness-setting");
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);  // swipe right = back
+  takeSwipe();
+  makePageHeader(scr, label);
+  const int before = settingsBrightness();
+  gBright = {makePageValue(scr, String(before) + "%"), before};
+  lv_obj_t *slider = makePageSlider(scr, kBrightnessMin, 100, before);
+  lv_obj_add_event_cb(slider, [](lv_event_t *e) {
+    auto *sl = static_cast<lv_obj_t *>(lv_event_get_target(e));
+    const int v = (lv_slider_get_value(sl) + kBrightnessStep / 2) / kBrightnessStep * kBrightnessStep;
+    if (v != gBright.percent) applyBrightness(std::max(kBrightnessMin, v));
+  }, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_t *hint = lv_label_create(scr);
+  lv_label_set_text(hint, "Screen brightness when awake");
+  lv_obj_set_style_text_color(hint, lv_palette_main(LV_PALETTE_GREY), 0);
+  lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -4);
+
+  Serial.println("[Settings] brightness: drag the slider ('+'/'-' = encoder); back or 'b' closes");
+  uint32_t lastActivity = millis();
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    if ((ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) && takeSwipe()) {
+      if (ev == InputEvent::EncoderCCW) break;  // swipe right (outside the slider): back
+    } else if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      const int v = std::min(100, std::max(kBrightnessMin, gBright.percent + (ev == InputEvent::EncoderCW ? 1 : -1) * kBrightnessStep));
+      lv_slider_set_value(slider, v, LV_ANIM_OFF);
+      if (v != gBright.percent) applyBrightness(v);
+      lastActivity = millis();
+    } else if (ev != InputEvent::None) {
+      if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
+      break;
+    }
+    if (page.idle(lastActivity)) break;
+    delay(5);
+  }
+  const int p = gBright.percent;
+  if (p != before) {
+    settingsSetBrightness(p);
+    const String ev = String("{\"componentId\":\"device\",\"eventType\":\"brightness\",\"value\":") + p + "}";
+    const bool sent = netMqttIsConnected() && netMqttPublishEvent(ev, 1);
+    Serial.printf("[Settings] brightness: %d%% (%s)\n", p, sent ? "sent to the Core" : "not sent: no MQTT");
+  }
+}
+
 void shortcutPickerScreen(const String &title);  // Shortcut button section, below
 void weatherScreen();                            // Weather section, below
 void dashboardScreen(bool asHome);               // Dashboard section, below
@@ -1199,6 +1269,8 @@ void runAction(JsonObjectConst node) {
     timeoutScreen(kDimSetting, node, node["label"] | "Screen dimming");
   } else if (action == "screenOff") {
     timeoutScreen(kOffSetting, node, node["label"] | "Screen off");
+  } else if (action == "screenBrightness") {
+    brightnessScreen(node, node["label"] | "Brightness");
   } else if (action == "weather") {
     weatherScreen();
   } else if (action == "dashboard") {
@@ -3020,6 +3092,154 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
   }
 }
 
+// --- Settings list -------------------------------------------------------------------
+//
+// A folder of local actions only (Settings) is a list, one row per item, with
+// each setting's current value on the right: faster to go through than tiles.
+// The knob moves the highlight (left past the first row backs out), its push
+// or a tap opens the row; back, BOOT, a swipe right or down close it.
+
+bool isSettingsFolder(JsonArrayConst children) {
+  if (children.size() == 0) return false;
+  for (JsonObjectConst c : children) {
+    if (String(c["type"] | "") != "action") return false;
+  }
+  return true;
+}
+
+// What a row shows on the right: the setting's value, or "" (a chevron).
+String settingValue(JsonObjectConst n) {
+  const String a = n["action"] | "";
+  if (a == "screenBrightness") return String(settingsBrightness()) + "%";
+  if (a == "screenDim") return timeoutText(settingsDimAfterSec());
+  if (a == "screenOff") return timeoutText(settingsOffAfterSec());
+  if (a == "switchSync") return timeoutText(settingsSwitchSyncSec());
+  if (a == "shortcut") {
+    const String id = settingsShortcut();
+    if (id.isEmpty()) return "None";
+    JsonObjectConst t = findNode(configMenu(), id);
+    return t.isNull() ? String("None") : String(t["label"] | id.c_str());
+  }
+  return "";
+}
+
+constexpr int32_t kRowH = 42;
+int gTappedRow = -1;
+
+void settingsListScreen(JsonArrayConst items, const String &title) {
+  const int n = items.size();
+  int selected = -1;  // knob highlight; touch leaves it off
+  int32_t scrollY = 0;
+  lv_screen_load_anim_t anim = LV_SCREEN_LOAD_ANIM_MOVE_LEFT;
+  std::vector<lv_obj_t *> rows;
+  lv_obj_t *list = nullptr;
+
+  auto draw = [&]() {
+    lv_obj_t *scr = uiBlankScreen("settings-list", anim);
+    anim = LV_SCREEN_LOAD_ANIM_NONE;
+    lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+    makePageHeader(scr, title);
+    list = lv_obj_create(scr);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_pos(list, 0, 50);  // below the header's back button (6 + 40)
+    lv_obj_set_size(list, 320, 172 - 50);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list, 2, 0);
+    lv_obj_set_style_pad_bottom(list, 4, 0);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ACTIVE);
+    rows.clear();
+    for (int k = 0; k < n; k++) {
+      JsonObjectConst it = items[k];
+      lv_obj_t *row = lv_obj_create(list);
+      lv_obj_remove_style_all(row);
+      lv_obj_set_size(row, 320 - 16, kRowH);
+      lv_obj_set_style_margin_left(row, 8, 0);
+      lv_obj_set_style_radius(row, 10, 0);
+      lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(row, k == selected ? lv_palette_darken(LV_PALETTE_BLUE, 2) : lv_color_hex(0x1c1c1e), 0);
+      lv_obj_set_style_bg_color(row, lv_palette_darken(LV_PALETTE_BLUE, 3), LV_STATE_PRESSED);
+      lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_add_event_cb(row, [](lv_event_t *e) {
+        if (gGestured) return;
+        gTappedRow = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+        inputInject(InputEvent::EncoderPressShort);
+      }, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(k)));
+
+      lv_obj_t *ic = lv_label_create(row);
+      lv_label_set_text(ic, nodeSymbol(it));
+      lv_obj_set_style_text_color(ic, lv_palette_main(LV_PALETTE_GREY), 0);
+      lv_obj_set_style_text_font(ic, &lv_font_montserrat_20, 0);
+      lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+
+      const String value = settingValue(it);
+      lv_obj_t *v = lv_label_create(row);
+      lv_label_set_text(v, value.isEmpty() ? LV_SYMBOL_RIGHT : value.c_str());
+      lv_obj_set_style_text_color(v, value.isEmpty() ? lv_palette_darken(LV_PALETTE_GREY, 1) : lv_palette_lighten(LV_PALETTE_BLUE, 2), 0);
+      lv_obj_set_style_text_font(v, value.isEmpty() ? &lv_font_montserrat_14 : &lv_font_montserrat_20, 0);
+      lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+      lv_obj_set_style_max_width(v, 110, 0);
+      lv_obj_align(v, LV_ALIGN_RIGHT_MID, -12, 0);
+
+      lv_obj_t *l = lv_label_create(row);
+      lv_label_set_text(l, it["label"] | "?");
+      lv_obj_set_style_text_color(l, lv_color_white(), 0);
+      lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+      lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+      lv_obj_update_layout(v);
+      lv_obj_set_width(l, 304 - 46 - lv_obj_get_width(v) - 24);
+      lv_obj_align(l, LV_ALIGN_LEFT_MID, 46, 0);
+      rows.push_back(row);
+    }
+    lv_obj_update_layout(list);
+    lv_obj_scroll_to_y(list, scrollY, LV_ANIM_OFF);
+  };
+  auto select = [&](int k) {
+    if (selected >= 0 && selected < n) lv_obj_set_style_bg_color(rows[selected], lv_color_hex(0x1c1c1e), 0);
+    selected = k;
+    lv_obj_set_style_bg_color(rows[k], lv_palette_darken(LV_PALETTE_BLUE, 2), 0);
+    lv_obj_scroll_to_view(rows[k], LV_ANIM_ON);
+  };
+
+  Serial.printf("[Menu] %s: %d setting(s) as a list\n", title.c_str(), n);
+  draw();
+  takeSwipe();
+  gTappedRow = -1;
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      const bool fwd = ev == InputEvent::EncoderCW;
+      if (takeSwipe()) {
+        if (!fwd) return;  // swipe right: back
+        continue;
+      }
+      if (!fwd && selected <= 0) return;  // turning left past the first row: back
+      select(selected < 0 ? 0 : (selected + (fwd ? 1 : n - 1)) % n);
+    } else if (ev == InputEvent::EncoderPressShort) {
+      const int k = gTappedRow >= 0 ? gTappedRow : selected >= 0 ? selected : 0;
+      if (gTappedRow < 0) selected = k;
+      gTappedRow = -1;
+      scrollY = lv_obj_get_scroll_y(list);
+      openNode(items[k], title);
+      draw();  // the values may have changed
+      takeSwipe();
+    } else if (ev == InputEvent::ShortcutPress) {
+      inputInject(ev);
+      return;
+    } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
+      return;  // back, BOOT, swipe down
+    }
+    if (dashboardDue()) return;  // dashboard mode: folders close back to the top first
+    if (pollWeatherAlerts()) {   // a new alert was shown over the list
+      scrollY = lv_obj_get_scroll_y(list);
+      draw();
+    }
+    delay(5);
+  }
+}
+
 void openNode(JsonObjectConst node, const String &path) {
   const String type = node["type"] | "";
   const String label = node["label"] | "";
@@ -3037,6 +3257,8 @@ void openNode(JsonObjectConst node, const String &path) {
     if (String(node["binding"] | "") == "message_inbox") {
       notice("inbox", label + "\nNo messages\n(inbox not built yet)", LV_SYMBOL_ENVELOPE,
              lv_color_white());
+    } else if (isSettingsFolder(node["children"].as<JsonArrayConst>())) {
+      settingsListScreen(node["children"].as<JsonArrayConst>(), label);
     } else {
       showLevel(node["children"].as<JsonArrayConst>(), label, false);
     }

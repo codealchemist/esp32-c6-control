@@ -180,8 +180,8 @@ struct Validator {
       const bool knobPage = type == "level" ||
                             (type == "action" && (action == "volume" || action == "phoneVolume" ||
                                                   action == "screenDim" || action == "screenOff" ||
-                                                  action == "switchSync"));
-      if (!knobPage) error(where, String(opt) + " is only for knob pages (level items, volume and the timeout settings)");
+                                                  action == "switchSync" || action == "screenBrightness"));
+      if (!knobPage) error(where, String(opt) + " is only for knob pages (level items, volume, brightness and the timeout settings)");
       else if (!v.is<bool>()) error(where, String(opt) + " must be true or false");
     }
 
@@ -259,7 +259,7 @@ struct Validator {
       const String action = n["action"] | "";
       if (action != "reprovision" && action != "restoreDefaultConfig" && action != "showAbout" &&
           action != "volume" && action != "phoneVolume" && action != "screenDim" &&
-          action != "screenOff" && action != "switchSync" &&
+          action != "screenOff" && action != "switchSync" && action != "screenBrightness" &&
           action != "shortcut" && action != "weather" && action != "dashboard") {
         error(where, "unknown action '" + action + "'");
       }

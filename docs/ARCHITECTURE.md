@@ -507,7 +507,16 @@ provisioned to NVS separately, never stored in the JSON config alongside
   the menu), and
   `"screenOff"` (same idea one step further: after Never / 30 s … 30 min,
   default 5 min, the backlight goes to 0 and the panel sleeps; any touch,
-  button or encoder input turns it back on and is otherwise ignored).
+  button or encoder input turns it back on and is otherwise ignored), and
+  `"screenBrightness"` (the awake brightness, 5-100 % in steps of 5, a knob
+  page applied as it moves; kept in NVS and reported to the Core as an
+  event `{ "componentId": "device", "eventType": "brightness", "value" }`,
+  so the console shows it and the Core's `brightness` command when the
+  panel comes online doesn't undo it).
+  A folder whose items are all local actions (Settings) shows as a list,
+  one row per item with its current value on the right (brightness,
+  timeouts, the shortcut's item), instead of tiles: the knob moves the
+  highlight, its push or a tap opens the row.
   Handled by
   `app/system_actions.cpp/.h` (POC: `menu.cpp`, `phone_hid.cpp`).
 

@@ -201,6 +201,12 @@
       "label": "Settings",
       "children": [
         {
+          "id": "screen-brightness",
+          "type": "action",
+          "label": "Brightness",
+          "action": "screenBrightness"
+        },
+        {
           "id": "screen-dim",
           "type": "action",
           "label": "Screen dimming",

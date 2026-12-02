@@ -633,7 +633,7 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
   and today's max on the right.
 - **Data** is re-read when a page comes up if it's older than
   `refreshMinutes` (1-120, default 10), and on that schedule while a single
-  page stays up. New weather alerts still pop up at once; any input closes
+  page stays up. New weather alerts pop up at once (see `popup` below); any input closes
   the popup (OK, a tap or swipe anywhere, the knob, BOOT) and does nothing
   else, so BOOT doesn't also turn the page.
 - **Alert pages.** While weather alerts are active, each gets a page after
@@ -645,6 +645,15 @@ another, each for its `seconds` (3-3600, default 15; one page just stays up):
   knob (or tapping) opens the alert's details.
 - **Alert strip.** While an alert is active, every page has a strip along
   the bottom in the worst alert's colour (on an alert's page, its own).
+- **How alerts show** (the config's top-level `"weather"`):
+  - `"alerts": false` turns them off: the Core doesn't send them to the
+    panel (no pushes, no alerts in its weather answers), and the panel
+    ignores any that arrive anyway. The Weather screen's Alerts page says
+    they're off.
+  - `"popup"`: a new alert takes the whole screen until any input. Default
+    on in dashboard mode and off otherwise, where alerts show quietly: a
+    warning badge with the count in the home header, a warning sign on the
+    Weather screen's pages, and the details on its Alerts page.
 - **Two ways in.** **Dashboard mode**, `"enabled": true`: the config is a
   dashboard. The panel boots into it, and after 30 s without input on the
   menu it's back on the dashboard. Without `enabled`, a `"dashboard"` action

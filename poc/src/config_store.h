@@ -53,6 +53,15 @@ JsonArrayConst configMenu();
 constexpr size_t kDashboardMaxPages = 12;
 constexpr int kDashboardDefaultSeconds = 15;
 JsonObjectConst configDashboard();
+
+// The config's "weather": { "alerts": false } turns weather alerts off: no
+// popups, alert pages, strip or badge. Default on.
+bool configWeatherAlerts();
+
+// "weather": { "popup" }: a new alert takes the whole screen until any input.
+// Default: on in dashboard mode, off otherwise (the header's alert badge and
+// the Weather screen's Alerts page still show it).
+bool configWeatherPopup();
 // A weather page name ("now", "today", "uv", "sun", "days", "alerts",
 // "overview") as the weather screen's page number; -1 if unknown.
 int dashboardWeatherPage(const String &name);

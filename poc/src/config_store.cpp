@@ -285,6 +285,15 @@ struct Validator {
   //                { "show": "item", "item": "<player or level id>", "seconds": 15 },
   //                { "show": "device", "page": "connection" } ],
   //     "refreshMinutes": 10 }
+  // "weather": { "alerts": true | false } (optional).
+  void checkWeather(JsonVariantConst w) {
+    if (w.isNull()) return;
+    if (!w.is<JsonObjectConst>()) return error("weather", "must be an object");
+    for (const char *flag : {"alerts", "popup"}) {
+      if (!w[flag].isNull() && !w[flag].is<bool>()) error("weather", String(flag) + " must be true or false");
+    }
+  }
+
   void checkDashboard(JsonVariantConst d) {
     if (d.isNull()) return;
     if (!d.is<JsonObjectConst>()) return error("dashboard", "must be an object");
@@ -380,6 +389,7 @@ ConfigSummary configLoad() {
   Validator v{gSummary};
   for (JsonVariantConst n : doc["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
   v.checkDashboard(doc["dashboard"]);
+  v.checkWeather(doc["weather"]);
   Serial.printf("[Config] %d task(s), %d switch(es), %d folder(s), %d action(s), %d param(s); "
                 "%d error(s), %d warning(s)\n",
                 gSummary.tasks, gSummary.switches, gSummary.folders, gSummary.actions, gSummary.params,
@@ -454,6 +464,7 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
   } else if (v.checkRoot(incoming)) {
     for (JsonVariantConst n : incoming["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
     v.checkDashboard(incoming["dashboard"]);
+    v.checkWeather(incoming["weather"]);
     if (probe.errors == 0) outcome = PushResult::Applied;
   }
   result["configVersion"] = incoming["configVersion"] | 0;
@@ -469,9 +480,11 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     String inMenu, curMenu;
     serializeJson(incoming["menu"], inMenu);
     serializeJson(incoming["dashboard"], inMenu);
+    serializeJson(incoming["weather"], inMenu);
     if (haveActive) {
       serializeJson(active["menu"], curMenu);
       serializeJson(active["dashboard"], curMenu);
+      serializeJson(active["weather"], curMenu);
     }
     if (haveActive && inMenu == curMenu &&
         (incoming["configVersion"] | 0) == (active["configVersion"] | 0)) {
@@ -504,6 +517,13 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
 
 JsonArrayConst configMenu() { return gActive["menu"].as<JsonArrayConst>(); }
 JsonObjectConst configDashboard() { return gActive["dashboard"].as<JsonObjectConst>(); }
+
+bool configWeatherAlerts() { return gActive["weather"]["alerts"] | true; }
+
+bool configWeatherPopup() {
+  JsonVariantConst p = gActive["weather"]["popup"];
+  return p.is<bool>() ? p.as<bool>() : (gActive["dashboard"]["enabled"] | false);
+}
 
 int dashboardWeatherPage(const String &name) {
   static const char *kNames[] = {"now", "today", "uv", "sun", "days", "alerts", "overview"};

@@ -1560,6 +1560,8 @@ const char *alertLevelName(int level) { return level >= 3 ? "Red" : level == 2 ?
 
 void setAlerts(JsonArrayConst list) {
   gAlerts.clear();
+  gAlertsChanged = true;
+  if (!configWeatherAlerts()) return;  // the config turned alerts off
   const uint32_t now = millis();
   for (JsonObjectConst a : list) {
     WeatherAlert w;
@@ -1570,11 +1572,12 @@ void setAlerts(JsonArrayConst list) {
     w.endsAt = now + (uint32_t)(a["min"] | 0) * 60000;
     gAlerts.push_back(w);
   }
-  gAlertsChanged = true;
 }
 
 int activeAlertCount(int *maxLevel = nullptr) {
   int n = 0, lv = 0;
+  if (maxLevel) *maxLevel = 0;
+  if (!configWeatherAlerts()) return 0;
   for (const WeatherAlert &a : gAlerts) {
     if ((int32_t)(millis() - a.endsAt) >= 0) continue;  // over
     n++;
@@ -1792,6 +1795,14 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
   makePageHeader(scr, kTitles[page]);
   if (dots > 0) weatherPageDots(scr, dot, dots);
   else if (page < kWxPages) weatherPageDots(scr, page, kWxPages);
+  // The Weather screen (not the dashboard): a warning sign in the worst
+  // alert's colour beside the page dots while alerts are active; the Alerts
+  // page has the details.
+  int worstLv = 0;
+  if (dots <= 0 && page < kWxPages && page != kWxAlertsPage && !gHideHeader && activeAlertCount(&worstLv) > 0) {
+    lv_obj_t *w = wxLabel(scr, LV_SYMBOL_WARNING, &lv_font_montserrat_20, alertColor(worstLv), 0, 13);
+    lv_obj_set_x(w, 320 - 14 - kWxPages * 16 - 30);
+  }
   const lv_color_t grey = lv_palette_main(LV_PALETTE_GREY), white = lv_color_white();
   const lv_color_t warm = lv_palette_lighten(LV_PALETTE_ORANGE, 1), cool = lv_palette_lighten(LV_PALETTE_BLUE, 1);
 
@@ -1890,6 +1901,11 @@ void drawWeatherPage(JsonObjectConst r, int page, lv_screen_load_anim_t anim, in
       if (++i == 3) break;
     }
   } else {  // Alerts
+    if (!configWeatherAlerts()) {
+      wxLabel(scr, "Alerts are off", &lv_font_montserrat_28, grey, 16, 66);
+      wxLabel(scr, "in this panel's config", &lv_font_montserrat_20, grey, 16, 104);
+      return;
+    }
     if (gAlerts.empty()) {
       wxLabel(scr, LV_SYMBOL_OK "  No alerts", &lv_font_montserrat_28, lv_palette_main(LV_PALETTE_GREEN), 16, 66);
       wxLabel(scr, String("for ") + (r["loc"] | "your area"), &lv_font_montserrat_20, grey, 16, 104);
@@ -3325,6 +3341,7 @@ struct DashState {
 // The active alerts' indexes in gAlerts, worst first.
 std::vector<int> activeAlerts() {
   std::vector<int> v;
+  if (!configWeatherAlerts()) return v;
   for (size_t k = 0; k < gAlerts.size(); k++) {
     if ((int32_t)(millis() - gAlerts[k].endsAt) < 0) v.push_back((int)k);
   }
@@ -3819,7 +3836,9 @@ void menuSetActiveScenes(JsonArrayConst names) {
 
 void menuWeatherAlerts(JsonVariantConst push) {
   setAlerts(push["alerts"].as<JsonArrayConst>());
-  for (JsonVariantConst id : push["new"].as<JsonArrayConst>()) gAlertPopups.push_back(id | "");
+  if (configWeatherAlerts() && configWeatherPopup()) {
+    for (JsonVariantConst id : push["new"].as<JsonArrayConst>()) gAlertPopups.push_back(id | "");
+  }
   Serial.printf("[Weather] alerts pushed: %u active, %u new\n", (unsigned)gAlerts.size(),
                 (unsigned)push["new"].size());
 }

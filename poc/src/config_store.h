@@ -58,6 +58,11 @@ JsonObjectConst configDashboard();
 // popups, alert pages, strip or badge. Default on.
 bool configWeatherAlerts();
 
+// The config's "navigation": "list" shows every menu level as a scrolling
+// list instead of two tiles per page ("tiles", the default). The panel's
+// Settings > Navigation can override it.
+bool configListNavigation();
+
 // "weather": { "popup" }: a new alert takes the whole screen until any input.
 // Default: on in dashboard mode, off otherwise (the header's alert badge and
 // the Weather screen's Alerts page still show it).

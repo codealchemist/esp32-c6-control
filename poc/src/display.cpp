@@ -107,7 +107,11 @@ public:
       cfg.offset_rotation = 0;
       cfg.readable = false;
       cfg.invert = true; // both panels need INVON (JD9853: Waveshare's init ends with 0x21)
+#if BOARD_HAS_TOUCH
+      cfg.rgb_order = true;  // the JD9853 glass is BGR: without this red shows blue
+#else
       cfg.rgb_order = false;
+#endif
       cfg.dlen_16bit = false;
       cfg.bus_shared = false;
       _panel_instance.config(cfg);

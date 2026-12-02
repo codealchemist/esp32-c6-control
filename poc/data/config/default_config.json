@@ -207,6 +207,12 @@
           "action": "screenBrightness"
         },
         {
+          "id": "navigation",
+          "type": "action",
+          "label": "Navigation",
+          "action": "navigation"
+        },
+        {
           "id": "screen-dim",
           "type": "action",
           "label": "Screen dimming",
@@ -239,7 +245,7 @@
         {
           "id": "restore-config",
           "type": "action",
-          "label": "Restore Default Config",
+          "label": "Restore config",
           "action": "restoreDefaultConfig"
         },
         {

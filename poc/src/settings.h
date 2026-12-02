@@ -44,3 +44,11 @@ uint8_t settingsBrightness();
 void settingsSetBrightness(uint8_t percent);
 // The backlight level (0-255) for a brightness percentage.
 uint8_t brightnessLevel(uint8_t percent);
+
+// Menu navigation on this panel: as the config says ("navigation") until it's
+// picked in Settings > Navigation, then always tiles or always a list.
+constexpr uint8_t kNavConfig = 0;
+constexpr uint8_t kNavTiles = 1;
+constexpr uint8_t kNavList = 2;
+uint8_t settingsNavigation();
+void settingsSetNavigation(uint8_t nav);

@@ -260,6 +260,7 @@ struct Validator {
       if (action != "reprovision" && action != "restoreDefaultConfig" && action != "showAbout" &&
           action != "volume" && action != "phoneVolume" && action != "screenDim" &&
           action != "screenOff" && action != "switchSync" && action != "screenBrightness" &&
+          action != "navigation" &&
           action != "shortcut" && action != "weather" && action != "dashboard") {
         error(where, "unknown action '" + action + "'");
       }
@@ -341,6 +342,10 @@ struct Validator {
     if (!root["mqtt"].isNull() && !root["mqtt"].is<JsonObjectConst>()) {
       error("root", "mqtt must be an object");
       return false;
+    }
+    if (!root["navigation"].isNull()) {
+      const String nav = root["navigation"] | "";
+      if (nav != "tiles" && nav != "list") error("root", "navigation must be \"tiles\" or \"list\"");
     }
     if (!root["mqtt"]["password"].isNull()) {
       warn("mqtt", "password must not be stored in the config (§5.1) — it is ignored");
@@ -481,10 +486,12 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     serializeJson(incoming["menu"], inMenu);
     serializeJson(incoming["dashboard"], inMenu);
     serializeJson(incoming["weather"], inMenu);
+    serializeJson(incoming["navigation"], inMenu);
     if (haveActive) {
       serializeJson(active["menu"], curMenu);
       serializeJson(active["dashboard"], curMenu);
       serializeJson(active["weather"], curMenu);
+      serializeJson(active["navigation"], curMenu);
     }
     if (haveActive && inMenu == curMenu &&
         (incoming["configVersion"] | 0) == (active["configVersion"] | 0)) {
@@ -517,6 +524,8 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
 
 JsonArrayConst configMenu() { return gActive["menu"].as<JsonArrayConst>(); }
 JsonObjectConst configDashboard() { return gActive["dashboard"].as<JsonObjectConst>(); }
+
+bool configListNavigation() { return String(gActive["navigation"] | "") == "list"; }
 
 bool configWeatherAlerts() { return gActive["weather"]["alerts"] | true; }
 

@@ -11,6 +11,7 @@ constexpr const char *kSwitchSyncKey = "swSyncSec";
 constexpr const char *kShortcutKey = "shortcut";
 constexpr const char *kAliasKey = "alias";
 constexpr const char *kBrightnessKey = "brightness";
+constexpr const char *kNavigationKey = "nav";
 
 uint32_t getU(const char *key, uint32_t def) {
   Preferences p;
@@ -82,3 +83,17 @@ uint8_t settingsBrightness() {
 }
 void settingsSetBrightness(uint8_t percent) { putU(kBrightnessKey, percent); }
 uint8_t brightnessLevel(uint8_t percent) { return (uint8_t)((percent * 255 + 50) / 100); }
+
+// Cached: the menu asks on every redraw.
+static int gNav = -1;
+uint8_t settingsNavigation() {
+  if (gNav < 0) {
+    const uint32_t v = getU(kNavigationKey, kNavConfig);
+    gNav = v <= kNavList ? (int)v : kNavConfig;
+  }
+  return (uint8_t)gNav;
+}
+void settingsSetNavigation(uint8_t nav) {
+  putU(kNavigationKey, nav);
+  gNav = nav;
+}

@@ -89,6 +89,7 @@ const char *nodeSymbol(JsonObjectConst n) {
     if (a == "screenDim") return LV_SYMBOL_EYE_CLOSE;
     if (a == "screenOff") return LV_SYMBOL_POWER;
     if (a == "screenBrightness") return LV_SYMBOL_IMAGE;
+    if (a == "navigation") return LV_SYMBOL_LIST;
     if (a == "switchSync") return LV_SYMBOL_REFRESH;
     if (a == "shortcut") return LV_SYMBOL_KEYBOARD;
     if (a == "weather") return LV_SYMBOL_EYE_OPEN;
@@ -398,6 +399,14 @@ struct PendingSwitch {
   uint32_t deadline = 0;
 } gPendingSwitch;
 
+// The Spotify "Liked" switch and the player's heart show the same thing: a
+// switch whose task is "spotify-like".
+constexpr uint32_t kLikedRed = 0xFF1744;  // a liked song's heart
+bool isLikeSwitch(JsonObjectConst n) {
+  return String(n["type"] | "") == "switch" && String(n["switch"]["payload"]["taskId"] | "") == "spotify-like";
+}
+void playerLikedFromSwitch(bool on);  // Player section, below
+
 void toggleSwitch(JsonObjectConst node) {
   const char *id = node["id"] | "?";
   const String label = node["label"] | id;
@@ -427,6 +436,7 @@ void toggleSwitch(JsonObjectConst node) {
   }
   setSwitchState(id, on);
   Serial.printf("[Switch] %s -> %s\n", id, on ? "on" : "off");
+  if (isLikeSwitch(node)) playerLikedFromSwitch(on);
   if (spec["expectsResult"] | false) {
     gPendingSwitch = {true, requestId, id, label, was, millis() + kSwitchReplyMs};
   }
@@ -1252,7 +1262,7 @@ void brightnessScreen(JsonObjectConst node, const String &label) {
 }
 
 void shortcutPickerScreen(const String &title);  // Shortcut button section, below
-void weatherScreen();                            // Weather section, below
+void weatherScreen(int startPage = 0);           // Weather section, below
 void dashboardScreen(bool asHome);               // Dashboard section, below
 bool dashboardDue();
 bool dashboardMode();
@@ -1269,6 +1279,13 @@ void runAction(JsonObjectConst node) {
     timeoutScreen(kDimSetting, node, node["label"] | "Screen dimming");
   } else if (action == "screenOff") {
     timeoutScreen(kOffSetting, node, node["label"] | "Screen off");
+  } else if (action == "navigation") {
+    // Switches in place (the list row shows the new value) to the other
+    // layout than the one in use; until then the config's "navigation" applies.
+    const uint8_t nav = settingsNavigation();
+    const bool list = nav == kNavConfig ? configListNavigation() : nav == kNavList;
+    settingsSetNavigation(list ? kNavTiles : kNavList);
+    Serial.printf("[Settings] navigation: %s\n", list ? "tiles" : "list");
   } else if (action == "screenBrightness") {
     brightnessScreen(node, node["label"] | "Brightness");
   } else if (action == "weather") {
@@ -1291,7 +1308,7 @@ void runAction(JsonObjectConst node) {
     Serial.flush();
     ESP.restart();
   } else if (action == "restoreDefaultConfig") {
-    if (!confirm("Restore default config?", "Restore")) return;
+    if (!confirm("Restore config?", "Restore")) return;
     configRestoreDefault();
     toast("restore-config", "Default restored\nRestarting...", LV_SYMBOL_REFRESH,
           lv_palette_main(LV_PALETTE_BLUE));
@@ -1980,7 +1997,7 @@ void weatherAlertDetail(const WeatherAlert &a) {
   }
 }
 
-void weatherScreen() {
+void weatherScreen(int startPage) {
   JsonDocument d;
   // Loading page first: the answer can take a moment.
   lv_obj_t *scr = uiBlankScreen("weather");
@@ -1993,7 +2010,7 @@ void weatherScreen() {
   Serial.printf("[Weather] %s\n", ok ? (String(r["message"] | "") + ", alerts " + String(gAlerts.size())).c_str()
                                      : "no data");
 
-  int page = 0;
+  int page = startPage >= 0 && startPage < kWxPages ? startPage : 0;
   drawWeatherPage(r, page, LV_SCREEN_LOAD_ANIM_NONE);
   takeSwipe();
   gWxTappedAlert = -1;
@@ -2566,6 +2583,9 @@ struct Player {
   bool known = false, active = false, playing = false;
   String song, by, device;
   int volume = -1;                         // -1: no volume control
+  int liked = -1;                          // the song in Liked Songs: 1 / 0, -1 unknown or can't be
+  bool volDirty = false;                   // the knob moved it: send `volume` when free
+  uint32_t volAt = 0;                      // when the knob last moved it
   uint32_t progress = 0, duration = 0, at = 0;  // progress (ms) as read at millis() `at`
   String note;                             // last error, shown for a moment
   uint32_t noteUntil = 0;
@@ -2575,7 +2595,15 @@ struct Player {
 
 struct PlayerUi {
   lv_obj_t *song = nullptr, *by = nullptr, *bar = nullptr, *time = nullptr, *total = nullptr, *play = nullptr;
-} gPlayerUi;  // null when the player isn't on screen
+  lv_obj_t *heart = nullptr;  // full-screen player only
+  lv_obj_t *like = nullptr;  // its top-right heart button
+} gPlayerUi;
+
+// The full-screen player has no back button (swipe right or down, BOOT or a
+// long push go back): the song title runs from the left edge to the heart.
+constexpr int32_t kCornerY = 4, kSongX = 12, kSongRight = 58;
+
+
 
 JsonDocument gPlayerNode;  // the node on screen (its id and task), for polling
 const char *gPlayerCmd = nullptr;  // the button just tapped
@@ -2591,6 +2619,8 @@ void playerAsk(JsonObjectConst node, const char *cmd) {
   spec["qos"] = node["player"]["qos"] | 1;
   spec["expectsResult"] = true;
   extra["cmd"] = cmd;
+  if (!strcmp(cmd, "volume")) extra["volume"] = gPlayer.volume;
+  if (!strcmp(cmd, "like")) extra["state"] = gPlayer.liked == 1 ? "on" : "off";  // already flipped (playerCommand)
   String id;
   // The 5 s state reads stay out of the log (they'd crowd out everything
   // else in the console's log buffer); commands are logged.
@@ -2630,6 +2660,69 @@ void playerRefresh() {
   lv_label_set_text(gPlayerUi.time, timed ? mmss(p).c_str() : "");
   lv_label_set_text(gPlayerUi.total, timed ? mmss(gPlayer.duration).c_str() : "");
   lv_label_set_text(gPlayerUi.play, gPlayer.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+  if (gPlayerUi.heart) {
+    // Red when the song is in Liked Songs, grey when not, faint when it
+    // can't be liked (or isn't known yet).
+    const bool can = gPlayer.active && gPlayer.liked >= 0;
+    lv_obj_set_style_image_recolor(gPlayerUi.heart,
+                                   gPlayer.liked == 1 ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_GREY), 0);
+    lv_obj_set_style_image_opa(gPlayerUi.heart, can ? LV_OPA_COVER : LV_OPA_30, 0);
+  }
+}
+
+// The player's heart -> the Liked switches (tiles and rows), saved only when
+// it changed. -1: unknown, nothing to say.
+void syncLikeSwitches(int liked) {
+  static int synced = -1;
+  if (liked < 0 || liked == synced) return;
+  synced = liked;
+  std::function<void(JsonArrayConst)> walk = [&](JsonArrayConst nodes) {
+    for (JsonObjectConst n : nodes) {
+      if (isLikeSwitch(n) && switchState(n) != (liked == 1)) {
+        setSwitchState(n["id"] | "?", liked == 1);
+        Serial.printf("[Switch] %s -> %s (the player's heart)\n", n["id"] | "?", liked ? "on" : "off");
+      }
+      walk(n["children"].as<JsonArrayConst>());
+    }
+  };
+  walk(configMenu());
+}
+
+// A Liked switch was flipped: the heart follows (the next state read confirms).
+void playerLikedFromSwitch(bool on) {
+  if (!gPlayer.active) return;
+  gPlayer.liked = on ? 1 : 0;
+  syncLikeSwitches(gPlayer.liked);
+}
+
+// The knob on a full-screen player: the volume, 5 % a detent, shown at once
+// and sent (coalesced) by pollPlayer.
+void playerKnob(bool up) {
+  if (!gPlayer.active || gPlayer.volume < 0) {
+    // Spotify can't set this device's volume (a phone): the phone's own
+    // volume keys over the panel's Bluetooth link, one phone step a detent.
+    // The phone never says its level, so the one shown is an estimate.
+    if (phoneHidConnected()) {
+      gPhoneStep = std::max(0, std::min(kPhoneSteps, gPhoneStep + (up ? 1 : -1)));
+      gPhoneVolume = gPhoneStep * 100 / kPhoneSteps;
+      phoneHidVolumeSteps(up ? 1 : -1);
+      gPlayer.note = String("Phone volume ") + (up ? "+" : "-") + "  (~" + gPhoneVolume + "%)";
+      gPlayer.noteUntil = millis() + 1500;
+      Serial.printf("[Player] phone volume %s\n", up ? "up" : "down");
+    } else {
+      gPlayer.note = gPlayer.active ? String("No volume control: pair '") + phoneHidName() + "' on the phone"
+                                    : String("Nothing playing");
+      gPlayer.noteUntil = millis() + kPlayerNoteMs;
+    }
+    playerRefresh();
+    return;
+  }
+  gPlayer.volume = std::max(0, std::min(100, gPlayer.volume + (up ? 5 : -5)));
+  gPlayer.volDirty = true;
+  gPlayer.volAt = millis();
+  gPlayer.note = "Volume " + String(gPlayer.volume) + "%";
+  gPlayer.noteUntil = millis() + 1500;
+  playerRefresh();
 }
 
 // Grid loop hook while a player page is on screen: replies, polling, ticking.
@@ -2653,7 +2746,12 @@ void pollPlayer() {
       gPlayer.song = r["song"] | "";
       gPlayer.by = r["by"] | "";
       gPlayer.device = r["device"] | "";
-      gPlayer.volume = r["volume"].is<int>() ? r["volume"].as<int>() : -1;
+      // While the knob is turning, its level wins over the replies.
+      if (!gPlayer.volDirty && millis() - gPlayer.volAt > 2000) {
+        gPlayer.volume = r["volume"].is<int>() ? r["volume"].as<int>() : -1;
+      }
+      gPlayer.liked = r["liked"].is<bool>() ? (r["liked"].as<bool>() ? 1 : 0) : -1;
+      syncLikeSwitches(gPlayer.liked);
       gPlayer.progress = r["progress"] | 0;
       gPlayer.duration = r["duration"] | 0;
       gPlayer.at = millis();
@@ -2667,6 +2765,10 @@ void pollPlayer() {
     gPlayer.requestId = "";
     gPlayer.note = "No reply from the server";
     gPlayer.noteUntil = millis() + kPlayerNoteMs;
+  }
+  if (gPlayer.volDirty && gPlayer.requestId.isEmpty() && millis() - gPlayer.volAt >= 150) {
+    gPlayer.volDirty = false;
+    playerAsk(node, "volume");
   }
   if (gPlayer.requestId.isEmpty()) {
     const bool ended = gPlayer.playing && gPlayer.duration && playerProgress() >= gPlayer.duration &&
@@ -2696,6 +2798,16 @@ void playerCommand(JsonObjectConst node, const char *cmd) {
     gPlayer.at = millis();
     gPlayer.playing = !gPlayer.playing;
   }
+  if (!strcmp(cmd, "like")) {
+    if (gPlayer.liked < 0) {  // nothing that can be liked
+      gPlayer.note = gPlayer.active ? "This can't be liked" : "Nothing playing";
+      gPlayer.noteUntil = millis() + kPlayerNoteMs;
+      playerRefresh();
+      return;
+    }
+    gPlayer.liked = gPlayer.liked == 1 ? 0 : 1;
+    syncLikeSwitches(gPlayer.liked);
+  }
   playerAsk(node, cmd);
   playerRefresh();
 }
@@ -2705,7 +2817,13 @@ void playerCommand(JsonObjectConst node, const char *cmd) {
 //   artist    66..83   14px grey: "Artist - Device", or a note in amber
 //   progress  86..100  elapsed | full-width bar | length
 //   buttons  110..166  prev | play/pause | next
-void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected) {
+// full: the player's own page (menu, or opened from a list): no header, a
+// back button top-left and the like heart top-right, the song between them:
+//   back | song (scrolls) | heart   6..42
+//   artist / note                   50..67
+//   progress                        72..86
+//   buttons                        100..164
+void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected, bool full = false) {
   if (gPlayer.nodeId != String(node["id"] | "")) {
     gPlayer = {};
     gPlayer.nodeId = node["id"] | "";
@@ -2718,25 +2836,56 @@ void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected) {
   gPlayerUi.song = lv_label_create(scr);
   lv_obj_set_style_text_font(gPlayerUi.song, &lv_font_montserrat_28, 0);
   lv_obj_set_style_text_color(gPlayerUi.song, dimmed ? lv_palette_darken(LV_PALETTE_GREY, 2) : lv_color_white(), 0);
-  lv_obj_set_width(gPlayerUi.song, kW - 24);
+  lv_obj_set_width(gPlayerUi.song, full ? kW - kSongX - kSongRight : kW - 24);
   lv_label_set_long_mode(gPlayerUi.song, LV_LABEL_LONG_SCROLL_CIRCULAR);
   lv_obj_set_style_anim_duration(gPlayerUi.song, lv_anim_speed_clamped(30, 1000, 20000), 0);
   lv_label_set_text(gPlayerUi.song, "");
-  lv_obj_set_pos(gPlayerUi.song, 12, 33);
+  lv_obj_set_pos(gPlayerUi.song, 12, full ? 9 : 33);
+  const int32_t dy = full ? -16 : 0;  // the rows below, moved up into the header's space
+
+  if (full) {
+    // The heart: a 48 x 40 target with some room around it.
+    auto corner = [&](int32_t x) {
+      lv_obj_t *b = lv_obj_create(scr);
+      lv_obj_remove_style_all(b);
+      lv_obj_set_size(b, 48, 40);
+      lv_obj_set_pos(b, x, kCornerY);
+      lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_ext_click_area(b, 6);
+      lv_obj_set_style_radius(b, 10, 0);
+      lv_obj_set_style_bg_color(b, lv_color_hex(0x3A3A3A), LV_STATE_PRESSED);
+      lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
+      lv_obj_add_event_cb(b, onCellPressed, LV_EVENT_PRESSED, nullptr);
+      return b;
+    };
+    lv_obj_t *like = corner(kW - 52);
+    lv_obj_add_event_cb(like, onPlayerButton, LV_EVENT_CLICKED, const_cast<char *>("like"));
+    if (const lv_image_dsc_t *img = iconImage("icon_heart")) {
+      gPlayerUi.heart = lv_image_create(like);
+      lv_image_set_src(gPlayerUi.heart, img);
+      lv_image_set_scale(gPlayerUi.heart, 112);  // 64 -> 28 px
+      lv_obj_set_size(gPlayerUi.heart, 28, 28);
+      lv_image_set_inner_align(gPlayerUi.heart, LV_IMAGE_ALIGN_CENTER);
+      lv_obj_set_style_image_recolor_opa(gPlayerUi.heart, LV_OPA_COVER, 0);
+      lv_obj_remove_flag(gPlayerUi.heart, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_center(gPlayerUi.heart);
+    }
+    gPlayerUi.like = like;
+  }
 
   gPlayerUi.by = lv_label_create(scr);
   lv_obj_set_style_text_font(gPlayerUi.by, &lv_font_montserrat_14, 0);
   lv_obj_set_width(gPlayerUi.by, kW - 24);
   lv_label_set_long_mode(gPlayerUi.by, LV_LABEL_LONG_DOT);
   lv_label_set_text(gPlayerUi.by, "");
-  lv_obj_set_pos(gPlayerUi.by, 12, 66);
+  lv_obj_set_pos(gPlayerUi.by, 12, 66 + dy);
 
   gPlayerUi.time = lv_label_create(scr);  // elapsed, left of the bar
   lv_obj_set_style_text_font(gPlayerUi.time, &lv_font_montserrat_14, 0);
   lv_obj_set_style_text_color(gPlayerUi.time, grey, 0);
   lv_obj_set_width(gPlayerUi.time, 40);
   lv_label_set_text(gPlayerUi.time, "");
-  lv_obj_set_pos(gPlayerUi.time, 12, 86);
+  lv_obj_set_pos(gPlayerUi.time, 12, 86 + dy);
 
   gPlayerUi.total = lv_label_create(scr);  // length, right of the bar
   lv_obj_set_style_text_font(gPlayerUi.total, &lv_font_montserrat_14, 0);
@@ -2744,11 +2893,11 @@ void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected) {
   lv_obj_set_width(gPlayerUi.total, 40);
   lv_obj_set_style_text_align(gPlayerUi.total, LV_TEXT_ALIGN_RIGHT, 0);
   lv_label_set_text(gPlayerUi.total, "");
-  lv_obj_set_pos(gPlayerUi.total, kW - 12 - 40, 86);
+  lv_obj_set_pos(gPlayerUi.total, kW - 12 - 40, 86 + dy);
 
   gPlayerUi.bar = lv_bar_create(scr);
   lv_obj_set_size(gPlayerUi.bar, kW - 2 * 58, 4);
-  lv_obj_set_pos(gPlayerUi.bar, 58, 93);
+  lv_obj_set_pos(gPlayerUi.bar, 58, 93 + dy);
   lv_bar_set_range(gPlayerUi.bar, 0, 1000);
   lv_obj_set_style_bg_color(gPlayerUi.bar, lv_color_hex(0x3A3A3A), 0);
   lv_obj_set_style_bg_opa(gPlayerUi.bar, LV_OPA_COVER, 0);
@@ -2757,7 +2906,7 @@ void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected) {
   // prev | play/pause | next, centred, pill-shaped.
   struct Btn { const char *cmd, *sym; int32_t w; };
   static const Btn kBtns[] = {{"prev", LV_SYMBOL_PREV, 84}, {"toggle", LV_SYMBOL_PLAY, 104}, {"next", LV_SYMBOL_NEXT, 84}};
-  constexpr int32_t kGap = 12, kTop = 110, kBtnH = 56;
+  const int32_t kGap = 12, kTop = full ? 100 : 110, kBtnH = full ? 62 : 56;
   int32_t x = (kW - (84 + 104 + 84 + 2 * kGap)) / 2;
   for (const Btn &b : kBtns) {
     lv_obj_t *btn = lv_obj_create(scr);
@@ -2813,6 +2962,311 @@ struct Grid {
   lv_obj_t *status = nullptr;  // root only: connection label
 };
 
+bool gAlertBadgeTapped = false;  // the home header's alert badge was tapped
+std::vector<int> activeAlerts();  // Dashboard section, below
+
+// The alert badge: one alert opens its details; more open the Weather
+// screen's Alerts page, where each can be tapped.
+void openAlertsFromBadge() {
+  const std::vector<int> act = activeAlerts();
+  Serial.printf("[Menu] alert badge: %u active alert(s)\n", (unsigned)act.size());
+  if (act.size() == 1) {
+    const WeatherAlert a = gAlerts[act[0]];
+    weatherAlertDetail(a);
+  } else if (!act.empty()) {
+    weatherScreen(kWxAlertsPage);
+  }
+}
+
+// --- List navigation --------------------------------------------------------------
+//
+// A menu level as a scrolling list, one row per item, using the whole screen:
+// the header (connection state on home, "< Folder" elsewhere) is the first
+// row and scrolls away with the rest. Used for folders of local actions only
+// (Settings) and, with the config's "navigation": "list" or Settings >
+// Navigation, for every level. Same input as tiles: the knob moves the
+// highlight, its push or a tap opens; back, BOOT, a swipe right or down close.
+
+bool isSettingsFolder(JsonArrayConst children) {
+  if (children.size() == 0) return false;
+  for (JsonObjectConst c : children) {
+    if (String(c["type"] | "") != "action") return false;
+  }
+  return true;
+}
+
+// What a row shows on the right: the setting's value, or "" (a chevron).
+String settingValue(JsonObjectConst n) {
+  const String a = n["action"] | "";
+  if (a == "screenBrightness") return String(settingsBrightness()) + "%";
+  if (a == "screenDim") return timeoutText(settingsDimAfterSec());
+  if (a == "screenOff") return timeoutText(settingsOffAfterSec());
+  if (a == "switchSync") return timeoutText(settingsSwitchSyncSec());
+  if (a == "navigation") {
+    const uint8_t nav = settingsNavigation();
+    return (nav == kNavConfig ? configListNavigation() : nav == kNavList) ? "List" : "Tiles";
+  }
+  if (a == "shortcut") {
+    const String id = settingsShortcut();
+    if (id.isEmpty()) return "None";
+    JsonObjectConst t = findNode(configMenu(), id);
+    return t.isNull() ? String("None") : String(t["label"] | id.c_str());
+  }
+  return "";
+}
+
+// In a list, an item's "listView": "card" keeps it a tile, two to a page as
+// in tiles navigation (a player alone, its whole page); "row" makes it a
+// list row. Players are cards unless set otherwise, everything else rows.
+// Runs of rows share a list page.
+bool cardInList(JsonObjectConst n) {
+  const String v = n["listView"] | "";
+  return v == "card" || (isPlayer(n) && v != "row");
+}
+
+std::vector<PageSpan> listSpans(JsonArrayConst nodes) {
+  std::vector<PageSpan> out;
+  const size_t n = nodes.size();
+  for (size_t i = 0; i < n;) {
+    size_t c = 1;
+    if (cardInList(nodes[i])) {
+      if (!isPlayer(nodes[i]) && i + 1 < n && cardInList(nodes[i + 1]) && !isPlayer(nodes[i + 1])) c = 2;
+    } else {
+      while (i + c < n && !cardInList(nodes[i + c])) c++;
+    }
+    out.push_back({i, c});
+    i += c;
+  }
+  if (out.empty()) out.push_back({0, 0});
+  return out;
+}
+
+bool listNavFor(JsonArrayConst nodes, bool root) {
+  if (!root && isSettingsFolder(nodes)) return true;
+  const uint8_t nav = settingsNavigation();
+  if (nav != kNavConfig) return nav == kNavList;
+  return configListNavigation();
+}
+
+constexpr int32_t kListRowH = 44;
+lv_obj_t *gList = nullptr;  // the list on screen (null once deleted)
+int32_t gListY = 0;         // its scroll position, kept across redraws of the same level
+
+void drawList(JsonArrayConst nodes, const PageSpan &span, size_t page, size_t pages, int selected, const String &title,
+              bool root, lv_screen_load_anim_t anim) {
+  gPlayerUi = {};
+  lv_obj_t *scr = uiBlankScreen(root ? "home" : "menu", anim);
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+  lv_obj_t *list = lv_obj_create(scr);
+  lv_obj_remove_style_all(list);
+  lv_obj_set_size(list, kW, kH);
+  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(list, 4, 0);
+  lv_obj_set_style_pad_hor(list, 6, 0);
+  lv_obj_set_style_pad_bottom(list, 6, 0);
+  lv_obj_set_scroll_dir(list, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ACTIVE);
+  gList = list;
+  lv_obj_add_event_cb(list, [](lv_event_t *) { gList = nullptr; }, LV_EVENT_DELETE, nullptr);
+
+  // First row: the header. Home: connection state (tap: device details) and
+  // the alert badge; a folder: "< Title" (tap: back).
+  lv_obj_t *hdr = lv_obj_create(list);
+  lv_obj_remove_style_all(hdr);
+  lv_obj_set_size(hdr, kW - 12, 36);
+  lv_obj_add_flag(hdr, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_radius(hdr, 8, 0);
+  lv_obj_set_style_bg_color(hdr, lv_palette_main(LV_PALETTE_GREY), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(hdr, LV_OPA_30, LV_STATE_PRESSED);
+  lv_obj_add_event_cb(hdr, onCellPressed, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(hdr, [](lv_event_t *e) {
+    if (gGestured) return;
+    inputInject(static_cast<InputEvent>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))));
+  }, LV_EVENT_CLICKED,
+                      reinterpret_cast<void *>(static_cast<intptr_t>(root ? InputEvent::SecondaryAction
+                                                                          : InputEvent::ButtonPressShort)));
+  lv_obj_t *ht = lv_label_create(hdr);
+  if (root) {
+    showLinkState(ht, linkState());
+    int maxLv = 0;
+    if (const int na = activeAlertCount(&maxLv)) {
+      lv_obj_t *pill = lv_obj_create(hdr);
+      lv_obj_remove_style_all(pill);
+      lv_obj_set_size(pill, 60, 36);
+      lv_obj_align(pill, LV_ALIGN_RIGHT_MID, 0, 0);
+      lv_obj_set_style_radius(pill, 8, 0);
+      lv_obj_set_style_bg_color(pill, alertColor(maxLv), LV_STATE_PRESSED);
+      lv_obj_set_style_bg_opa(pill, LV_OPA_30, LV_STATE_PRESSED);
+      lv_obj_add_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_ext_click_area(pill, 6);
+      lv_obj_add_event_cb(pill, [](lv_event_t *) {
+        if (!gGestured) gAlertBadgeTapped = true;
+      }, LV_EVENT_CLICKED, nullptr);
+      lv_obj_t *b = lv_label_create(pill);
+      lv_label_set_text(b, (String(LV_SYMBOL_WARNING " ") + na).c_str());
+      lv_obj_set_style_text_color(b, alertColor(maxLv), 0);
+      lv_obj_center(b);
+    }
+  } else {
+    lv_label_set_text(ht, (String(LV_SYMBOL_LEFT "  ") + title).c_str());
+    lv_obj_set_style_text_font(ht, &lv_font_montserrat_20, 0);
+    lv_obj_set_width(ht, kW - 40);
+    lv_label_set_long_mode(ht, LV_LABEL_LONG_DOT);
+  }
+  lv_obj_align(ht, LV_ALIGN_LEFT_MID, 8, 0);
+  // More than one page (a player has its own): page dots, left of the badge.
+  if (pages > 1) {
+    constexpr int32_t kDot = 7, kGap = 6;
+    const int32_t right = root && activeAlertCount() ? 66 : 8;
+    for (size_t i = 0; i < pages; i++) {
+      lv_obj_t *d = lv_obj_create(hdr);
+      lv_obj_remove_style_all(d);
+      lv_obj_set_size(d, kDot, kDot);
+      lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(d, i == page ? lv_color_white() : lv_palette_darken(LV_PALETTE_GREY, 2), 0);
+      lv_obj_align(d, LV_ALIGN_RIGHT_MID, -(right + (int32_t)(pages - 1 - i) * (kDot + kGap)), 0);
+    }
+    if (!root) lv_obj_set_width(ht, kW - 60 - pages * 13);
+  }
+
+  const lv_color_t dimGrey = lv_palette_darken(LV_PALETTE_GREY, 2);
+  lv_obj_t *selRow = nullptr;
+  for (size_t k = span.start; k < span.start + span.count; k++) {
+    JsonObjectConst node = nodes[k];
+    const String type = node["type"] | "";
+    const bool isSwitch = type == "switch";
+    const bool on = isSwitch && switchState(node);
+    const bool dimmed = needsCore(node) && !netMqttIsConnected();
+    lv_obj_t *row = lv_obj_create(list);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, kW - 12, kListRowH);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(row, 10, 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    const bool scene = sceneActive(node);  // the scene the lights are in right now
+    lv_obj_set_style_bg_color(row, scene ? lv_color_hex(0x5A4300) : lv_color_hex(0x1C1C1C), 0);
+    lv_obj_set_style_bg_color(row, scene ? lv_color_hex(0x7A5C00) : lv_color_hex(0x3A3A3A), LV_STATE_PRESSED);
+    if (static_cast<int>(k) == selected) {
+      lv_obj_set_style_border_width(row, 2, 0);
+      lv_obj_set_style_border_color(row, lv_palette_main(LV_PALETTE_BLUE), 0);
+      selRow = row;
+    }
+    lv_obj_add_event_cb(row, onCellPressed, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(row, onCellClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(k)));
+
+    // Icon: the config's artwork at 32 px, else its symbol; switches lit
+    // amber when on, everything grey when it needs the Core and it's away.
+    const lv_color_t iconColor = dimmed      ? dimGrey
+                                 : !isSwitch ? lv_color_white()
+                                 : on        ? (isLikeSwitch(node) ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_AMBER))
+                                             : lv_palette_darken(LV_PALETTE_GREY, 1);
+    if (const lv_image_dsc_t *art = iconImage(node["icon"] | "")) {
+      lv_obj_t *icon = lv_image_create(row);
+      lv_image_set_src(icon, art);
+      lv_image_set_scale(icon, 128);  // 64 -> 32 px
+      lv_obj_set_size(icon, 32, 32);
+      lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+      if (isSwitch || dimmed) {
+        lv_obj_set_style_image_recolor(icon, iconColor, 0);
+        lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+      }
+      lv_obj_align(icon, LV_ALIGN_LEFT_MID, 8, 0);
+    } else {
+      lv_obj_t *icon = lv_label_create(row);
+      lv_label_set_text(icon, nodeSymbol(node));
+      lv_obj_set_style_text_font(icon, &lv_font_montserrat_20, 0);
+      lv_obj_set_style_text_color(icon, dimmed || isSwitch ? iconColor : lv_palette_main(LV_PALETTE_GREY), 0);
+      lv_obj_align(icon, LV_ALIGN_LEFT_MID, 14, 0);
+    }
+
+    // Right: a switch's toggle, a setting's value, or a chevron for what
+    // opens a page; tasks keep their status badge there.
+    lv_obj_t *right = nullptr;
+    const String value = type == "action" ? settingValue(node) : String("");
+    if (isSwitch && !isLikeSwitch(node)) {  // the like switch is just its heart
+      right = lv_switch_create(row);
+      lv_obj_set_size(right, 44, 22);
+      lv_obj_remove_flag(right, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_style_bg_color(right, lv_palette_main(LV_PALETTE_AMBER), LV_PART_INDICATOR | LV_STATE_CHECKED);
+      if (on) lv_obj_add_state(right, LV_STATE_CHECKED);
+      if (dimmed) lv_obj_add_state(right, LV_STATE_DISABLED);
+    } else if (!value.isEmpty()) {
+      right = lv_label_create(row);
+      lv_label_set_text(right, value.c_str());
+      lv_obj_set_style_text_color(right, lv_palette_lighten(LV_PALETTE_BLUE, 2), 0);
+      lv_obj_set_style_text_font(right, &lv_font_montserrat_20, 0);
+      lv_label_set_long_mode(right, LV_LABEL_LONG_DOT);
+      lv_obj_set_style_max_width(right, 120, 0);
+      lv_obj_set_height(right, lv_font_get_line_height(&lv_font_montserrat_20));  // one line, "..." past it
+    } else if (type != "task") {
+      right = lv_label_create(row);
+      lv_label_set_text(right, LV_SYMBOL_RIGHT);
+      lv_obj_set_style_text_color(right, dimGrey, 0);
+    }
+    if (right) lv_obj_align(right, LV_ALIGN_RIGHT_MID, -12, 0);
+    if (const TaskBadge *b = badgeFor(node["id"] | "")) {
+      drawBadge(row, *b);
+      lv_obj_align(lv_obj_get_child(row, -1), LV_ALIGN_RIGHT_MID, -10, 0);
+    }
+
+    lv_obj_t *name = lv_label_create(row);
+    lv_label_set_text(name, node["label"] | "?");
+    lv_obj_set_style_text_font(name, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(name, dimmed ? dimGrey : lv_color_white(), 0);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    int32_t rightW = 36;
+    if (right) {
+      lv_obj_update_layout(right);
+      rightW = lv_obj_get_width(right) + 24;
+    }
+    lv_obj_set_width(name, kW - 12 - 52 - rightW);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 52, 0);
+  }
+
+  lv_obj_update_layout(list);
+  lv_obj_scroll_to_y(list, gListY, LV_ANIM_OFF);
+  if (selRow) lv_obj_scroll_to_view(selRow, LV_ANIM_OFF);
+}
+
+// A player item shown as a row in a list ("listView": "row"), opened: the
+// same full-screen player as its page. The knob is the volume, its push
+// plays / pauses; back, a long push or a swipe right close it.
+void playerScreen(JsonObjectConst node) {
+  lv_obj_t *scr = uiBlankScreen("player", LV_SCREEN_LOAD_ANIM_MOVE_LEFT);
+  lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+  drawPlayer(scr, node, false, true);
+  playerRefresh();
+  takeSwipe();
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    if (ev == InputEvent::EncoderPressShort) {
+      playerCommand(node, gPlayerCmd ? gPlayerCmd : "like");  // the knob's push: like / unlike
+      gPlayerCmd = nullptr;
+    } else if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      if (takeSwipe()) {
+        if (ev == InputEvent::EncoderCCW) break;  // swipe right: back
+      } else {
+        playerKnob(ev == InputEvent::EncoderCW);  // the knob: volume
+      }
+    } else if (ev == InputEvent::EncoderPressLong) {
+      break;  // a long push: back (the knob's turn is the volume here)
+    } else if (ev == InputEvent::ShortcutPress) {
+      inputInject(ev);
+      break;
+    } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
+      break;  // back, BOOT, swipe down
+    }
+    pollPlayer();
+    if (dashboardDue()) break;
+    delay(5);
+  }
+  gPlayerUi = {};
+}
+
 Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t page, int selected,
               const String &title, bool root, lv_screen_load_anim_t anim) {
   const size_t pages = spans.size();
@@ -2821,6 +3275,12 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
   gPlayerUi = {};
   lv_obj_t *scr = uiBlankScreen(root ? "home" : "menu", anim);
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
+
+  // A player's page is all player: no header (it has its own back button).
+  if (span.count == 1 && isPlayer(nodes[span.start])) {
+    drawPlayer(scr, nodes[span.start], static_cast<int>(span.start) == selected, true);
+    return g;
+  }
 
   // Header: connection state (root) or "< Folder" (back), page dots right.
   lv_obj_t *hdr = lv_obj_create(scr);
@@ -2839,11 +3299,25 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     showLinkState(ht, linkState());
     g.status = ht;
     int maxLv = 0;
-    if (const int n = activeAlertCount(&maxLv)) {  // weather alert badge
-      lv_obj_t *b = lv_label_create(hdr);
+    if (const int n = activeAlertCount(&maxLv)) {
+      // Weather alert badge: its own tap target (a pill with some room
+      // around it), opening the alert, or the Alerts page if there are more.
+      lv_obj_t *pill = lv_obj_create(hdr);
+      lv_obj_remove_style_all(pill);
+      lv_obj_set_size(pill, 60, kHeaderH);
+      lv_obj_align(pill, LV_ALIGN_RIGHT_MID, 0, 0);
+      lv_obj_set_style_radius(pill, 8, 0);
+      lv_obj_set_style_bg_color(pill, alertColor(maxLv), LV_STATE_PRESSED);
+      lv_obj_set_style_bg_opa(pill, LV_OPA_30, LV_STATE_PRESSED);
+      lv_obj_add_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_ext_click_area(pill, 8);
+      lv_obj_add_event_cb(pill, [](lv_event_t *) {
+        if (!gGestured) gAlertBadgeTapped = true;
+      }, LV_EVENT_CLICKED, nullptr);
+      lv_obj_t *b = lv_label_create(pill);
       lv_label_set_text(b, (String(LV_SYMBOL_WARNING " ") + n).c_str());
       lv_obj_set_style_text_color(b, alertColor(maxLv), 0);
-      lv_obj_align(b, LV_ALIGN_RIGHT_MID, -6, 0);
+      lv_obj_center(b);
     }
   } else {
     lv_label_set_text(ht, (String(LV_SYMBOL_LEFT "  ") + title).c_str());
@@ -2863,11 +3337,6 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
       lv_obj_set_style_bg_color(d, i == page ? lv_color_white() : lv_palette_darken(LV_PALETTE_GREY, 2), 0);
       lv_obj_set_pos(d, kW - 10 - (pages - i) * (kDot + kGap) + kGap, (kHeaderH - kDot) / 2);
     }
-  }
-
-  if (span.count == 1 && isPlayer(nodes[span.start])) {
-    drawPlayer(scr, nodes[span.start], static_cast<int>(span.start) == selected);
-    return g;
   }
 
   // The two cells.
@@ -2902,14 +3371,18 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     // the label. To give the toggle clear space (12px above, 8px below) the
     // icon draws at 48px instead of 64 and the label keeps to one line:
     //   icon 8..56 | label 64..~94 | gap | toggle 106..130 | 8px
+    // The Spotify like switch is just its heart (full size, red when liked,
+    // grey when not), no toggle.
+    const bool likeTile = isLikeSwitch(node);
     const bool isSwitch = String(node["type"] | "") == "switch";
     const bool on = isSwitch && switchState(node);
+    const bool withToggle = isSwitch && !likeTile;
     const bool dimmed = needsCore(node) && !netMqttIsConnected();
     const lv_color_t dimGrey = lv_palette_darken(LV_PALETTE_GREY, 2);
-    const int32_t top = isSwitch ? 0 : 12;  // switch: 64px box, art drawn at 48 inside it
+    const int32_t top = withToggle ? 0 : 12;  // switch: 64px box, art drawn at 48 inside it
     const lv_color_t iconColor = dimmed    ? dimGrey
                                  : !isSwitch ? lv_color_white()
-                                 : on        ? lv_palette_main(LV_PALETTE_AMBER)
+                                 : on        ? (likeTile ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_AMBER))
                                              : lv_palette_darken(LV_PALETTE_GREY, 1);
 
     // Config icon artwork (64px, §12) when it exists, else a 48px symbol in
@@ -2919,7 +3392,7 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     if (art) {
       icon = lv_image_create(cell);
       lv_image_set_src(icon, art);
-      if (isSwitch) lv_image_set_scale(icon, 192);  // 75%: 64 -> 48px, centred in its 64px box
+      if (withToggle) lv_image_set_scale(icon, 192);  // 75%: 64 -> 48px, centred in its 64px box
       if (isSwitch || dimmed) {
         lv_obj_set_style_image_recolor(icon, iconColor, 0);
         lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
@@ -2930,10 +3403,10 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
       lv_label_set_text(icon, nodeSymbol(node));
       lv_obj_set_style_text_font(icon, &lv_font_montserrat_48, 0);
       lv_obj_set_style_text_color(icon, iconColor, 0);
-      lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, isSwitch ? 4 : top + 6);
+      lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, withToggle ? 4 : top + 6);
     }
 
-    if (isSwitch) {
+    if (withToggle) {
       // Display only: taps land on the cell, which toggles it.
       lv_obj_t *toggle = lv_switch_create(cell);
       lv_obj_set_size(toggle, 48, 24);
@@ -2957,9 +3430,9 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     lv_obj_set_width(name, cellW - 12);
     if (!big) {
       lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-      lv_obj_set_height(name, (isSwitch ? 1 : 2) * lv_font_get_line_height(&lv_font_montserrat_20));
+      lv_obj_set_height(name, (withToggle ? 1 : 2) * lv_font_get_line_height(&lv_font_montserrat_20));
     }
-    lv_obj_align(name, LV_ALIGN_TOP_MID, 0, isSwitch ? 64 : top + 64 + 8);
+    lv_obj_align(name, LV_ALIGN_TOP_MID, 0, withToggle ? 64 : top + 64 + 8);
 
     if (const TaskBadge *b = badgeFor(node["id"] | "")) drawBadge(cell, *b);
   }
@@ -2974,13 +3447,24 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
     return;
   }
 
-  size_t page = 0;
   int selected = -1;  // encoder highlight; touch use leaves it off
   // How the next redraw arrives: entering a folder slides in from the right,
   // paging slides with the swipe, coming back from a folder slides from the left.
   lv_screen_load_anim_t anim = root ? LV_SCREEN_LOAD_ANIM_NONE : LV_SCREEN_LOAD_ANIM_MOVE_LEFT;
-  const std::vector<PageSpan> spans = pageSpans(nodes);
-  const size_t pages = spans.size();
+  // Tiles (two per page) or a list (one page), decided again on every
+  // redraw: Settings > Navigation may change it while a folder is open.
+  bool list = listNavFor(nodes, root);
+  std::vector<PageSpan> spans = list ? listSpans(nodes) : pageSpans(nodes);
+  size_t pages = spans.size();
+  int32_t listY = 0;  // this level's list scroll position
+  // The page on screen is a player's: the knob is its volume there.
+  size_t page = 0;
+  auto playerPage = [&]() {
+    return page < spans.size() && spans[page].count == 1 && n && isPlayer(nodes[spans[page].start]) &&
+           (!list || cardInList(nodes[spans[page].start]));
+  };
+  // In a list, the page on screen is tiles (card items), not rows.
+  auto cardPage = [&]() { return n && page < spans.size() && cardInList(nodes[spans[page].start]); };
   // Opening a page with scene tiles: ask the Core which scene is active.
   for (JsonObjectConst node : nodes) {
     if (!String(node["task"]["payload"]["tuyaScene"] | "").isEmpty()) {
@@ -2995,7 +3479,20 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
     gGestured = false;
     if (redraw) {
       noteVisibleLevel(nodes, title);
-      drawGrid(nodes, spans, page, selected, title, root, anim);
+      if (listNavFor(nodes, root) != list) {
+        list = !list;
+        spans = list ? listSpans(nodes) : pageSpans(nodes);
+        pages = spans.size();
+        page = 0;
+        selected = -1;
+        listY = 0;
+      }
+      if (list && !cardPage()) {
+        gListY = listY;
+        drawList(nodes, spans[page], page, pages, selected, title, root, anim);
+      } else {
+        drawGrid(nodes, spans, page, selected, title, root, anim);
+      }
       anim = LV_SCREEN_LOAD_ANIM_NONE;
       if (n == 0) uiShow("home-empty", "No menu items\nin the active config", LV_SYMBOL_LIST);
       drawnLink = linkState();
@@ -3014,6 +3511,11 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
         pollPlayer();
         if (pollWeatherAlerts()) break;  // new alert shown / badge changed: redraw
         if (pollSceneState() || tasks || switchUndone || synced) break;  // a tile changed: redraw
+      }
+      if (gAlertBadgeTapped) {
+        gAlertBadgeTapped = false;
+        openAlertsFromBadge();
+        break;  // back on the menu: redraw it
       }
       if (gAliasChanged) {
         gAliasChanged = false;
@@ -3036,12 +3538,18 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
       }
       delay(5);
     }
+    if (list && gList) listY = lv_obj_get_scroll_y(gList);  // kept across the redraw
     const bool touched = gTappedCell >= 0;
     switch (ev) {
       case InputEvent::EncoderCW:
       case InputEvent::EncoderCCW: {
         if (n == 0) break;
         const bool fwd = ev == InputEvent::EncoderCW;
+        if (!gGestured && playerPage()) {  // a player's page: the knob is its volume
+          playerKnob(fwd);
+          redraw = false;
+          break;
+        }
         if (gGestured) {  // swipe: whole page
           if (!fwd && page == 0 && !root) {
             // Swiping right on a folder's first page backs out, like a
@@ -3071,10 +3579,11 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
       case InputEvent::EncoderPressShort: {
         if (n == 0) break;
         const PageSpan &sp = spans[page];
-        if (sp.count == 1 && isPlayer(nodes[sp.start])) {
+        if (playerPage()) {
           // Player: a button runs its command; the knob's push plays/pauses.
           // It updates in place, without a redraw.
-          playerCommand(nodes[sp.start], touched && gPlayerCmd ? gPlayerCmd : "toggle");
+          // The knob's push likes / unlikes the song (play / pause is its button).
+          playerCommand(nodes[sp.start], touched && gPlayerCmd ? gPlayerCmd : "like");
           gPlayerCmd = nullptr;
           redraw = false;
           break;
@@ -3093,8 +3602,19 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
           break;
         }
         if (page != 0) anim = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT;
-        page = 0;  // home: back = first page
+        page = 0;  // home: back = first page (or the top of the list)
         selected = -1;
+        listY = 0;
+        break;
+      case InputEvent::EncoderPressLong:
+        // On a player's page (where turning is the volume): the next page.
+        if (playerPage() && pages > 1) {
+          page = (page + 1) % pages;
+          selected = static_cast<int>(spans[page].start);
+          anim = LV_SCREEN_LOAD_ANIM_MOVE_LEFT;
+        } else {
+          redraw = false;
+        }
         break;
       case InputEvent::SecondaryAction:
         if (root) deviceDetailsScreen();
@@ -3105,154 +3625,6 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
       default:
         break;
     }
-  }
-}
-
-// --- Settings list -------------------------------------------------------------------
-//
-// A folder of local actions only (Settings) is a list, one row per item, with
-// each setting's current value on the right: faster to go through than tiles.
-// The knob moves the highlight (left past the first row backs out), its push
-// or a tap opens the row; back, BOOT, a swipe right or down close it.
-
-bool isSettingsFolder(JsonArrayConst children) {
-  if (children.size() == 0) return false;
-  for (JsonObjectConst c : children) {
-    if (String(c["type"] | "") != "action") return false;
-  }
-  return true;
-}
-
-// What a row shows on the right: the setting's value, or "" (a chevron).
-String settingValue(JsonObjectConst n) {
-  const String a = n["action"] | "";
-  if (a == "screenBrightness") return String(settingsBrightness()) + "%";
-  if (a == "screenDim") return timeoutText(settingsDimAfterSec());
-  if (a == "screenOff") return timeoutText(settingsOffAfterSec());
-  if (a == "switchSync") return timeoutText(settingsSwitchSyncSec());
-  if (a == "shortcut") {
-    const String id = settingsShortcut();
-    if (id.isEmpty()) return "None";
-    JsonObjectConst t = findNode(configMenu(), id);
-    return t.isNull() ? String("None") : String(t["label"] | id.c_str());
-  }
-  return "";
-}
-
-constexpr int32_t kRowH = 42;
-int gTappedRow = -1;
-
-void settingsListScreen(JsonArrayConst items, const String &title) {
-  const int n = items.size();
-  int selected = -1;  // knob highlight; touch leaves it off
-  int32_t scrollY = 0;
-  lv_screen_load_anim_t anim = LV_SCREEN_LOAD_ANIM_MOVE_LEFT;
-  std::vector<lv_obj_t *> rows;
-  lv_obj_t *list = nullptr;
-
-  auto draw = [&]() {
-    lv_obj_t *scr = uiBlankScreen("settings-list", anim);
-    anim = LV_SCREEN_LOAD_ANIM_NONE;
-    lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);
-    makePageHeader(scr, title);
-    list = lv_obj_create(scr);
-    lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 0, 50);  // below the header's back button (6 + 40)
-    lv_obj_set_size(list, 320, 172 - 50);
-    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(list, 2, 0);
-    lv_obj_set_style_pad_bottom(list, 4, 0);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ACTIVE);
-    rows.clear();
-    for (int k = 0; k < n; k++) {
-      JsonObjectConst it = items[k];
-      lv_obj_t *row = lv_obj_create(list);
-      lv_obj_remove_style_all(row);
-      lv_obj_set_size(row, 320 - 16, kRowH);
-      lv_obj_set_style_margin_left(row, 8, 0);
-      lv_obj_set_style_radius(row, 10, 0);
-      lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-      lv_obj_set_style_bg_color(row, k == selected ? lv_palette_darken(LV_PALETTE_BLUE, 2) : lv_color_hex(0x1c1c1e), 0);
-      lv_obj_set_style_bg_color(row, lv_palette_darken(LV_PALETTE_BLUE, 3), LV_STATE_PRESSED);
-      lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-      lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-      lv_obj_add_event_cb(row, [](lv_event_t *e) {
-        if (gGestured) return;
-        gTappedRow = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-        inputInject(InputEvent::EncoderPressShort);
-      }, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(k)));
-
-      lv_obj_t *ic = lv_label_create(row);
-      lv_label_set_text(ic, nodeSymbol(it));
-      lv_obj_set_style_text_color(ic, lv_palette_main(LV_PALETTE_GREY), 0);
-      lv_obj_set_style_text_font(ic, &lv_font_montserrat_20, 0);
-      lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
-
-      const String value = settingValue(it);
-      lv_obj_t *v = lv_label_create(row);
-      lv_label_set_text(v, value.isEmpty() ? LV_SYMBOL_RIGHT : value.c_str());
-      lv_obj_set_style_text_color(v, value.isEmpty() ? lv_palette_darken(LV_PALETTE_GREY, 1) : lv_palette_lighten(LV_PALETTE_BLUE, 2), 0);
-      lv_obj_set_style_text_font(v, value.isEmpty() ? &lv_font_montserrat_14 : &lv_font_montserrat_20, 0);
-      lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
-      lv_obj_set_style_max_width(v, 110, 0);
-      lv_obj_align(v, LV_ALIGN_RIGHT_MID, -12, 0);
-
-      lv_obj_t *l = lv_label_create(row);
-      lv_label_set_text(l, it["label"] | "?");
-      lv_obj_set_style_text_color(l, lv_color_white(), 0);
-      lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
-      lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-      lv_obj_update_layout(v);
-      lv_obj_set_width(l, 304 - 46 - lv_obj_get_width(v) - 24);
-      lv_obj_align(l, LV_ALIGN_LEFT_MID, 46, 0);
-      rows.push_back(row);
-    }
-    lv_obj_update_layout(list);
-    lv_obj_scroll_to_y(list, scrollY, LV_ANIM_OFF);
-  };
-  auto select = [&](int k) {
-    if (selected >= 0 && selected < n) lv_obj_set_style_bg_color(rows[selected], lv_color_hex(0x1c1c1e), 0);
-    selected = k;
-    lv_obj_set_style_bg_color(rows[k], lv_palette_darken(LV_PALETTE_BLUE, 2), 0);
-    lv_obj_scroll_to_view(rows[k], LV_ANIM_ON);
-  };
-
-  Serial.printf("[Menu] %s: %d setting(s) as a list\n", title.c_str(), n);
-  draw();
-  takeSwipe();
-  gTappedRow = -1;
-  while (true) {
-    appPump();
-    const InputEvent ev = inputPoll();
-    if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
-      const bool fwd = ev == InputEvent::EncoderCW;
-      if (takeSwipe()) {
-        if (!fwd) return;  // swipe right: back
-        continue;
-      }
-      if (!fwd && selected <= 0) return;  // turning left past the first row: back
-      select(selected < 0 ? 0 : (selected + (fwd ? 1 : n - 1)) % n);
-    } else if (ev == InputEvent::EncoderPressShort) {
-      const int k = gTappedRow >= 0 ? gTappedRow : selected >= 0 ? selected : 0;
-      if (gTappedRow < 0) selected = k;
-      gTappedRow = -1;
-      scrollY = lv_obj_get_scroll_y(list);
-      openNode(items[k], title);
-      draw();  // the values may have changed
-      takeSwipe();
-    } else if (ev == InputEvent::ShortcutPress) {
-      inputInject(ev);
-      return;
-    } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
-      return;  // back, BOOT, swipe down
-    }
-    if (dashboardDue()) return;  // dashboard mode: folders close back to the top first
-    if (pollWeatherAlerts()) {   // a new alert was shown over the list
-      scrollY = lv_obj_get_scroll_y(list);
-      draw();
-    }
-    delay(5);
   }
 }
 
@@ -3269,12 +3641,12 @@ void openNode(JsonObjectConst node, const String &path) {
     runAction(node);
   } else if (type == "level") {
     levelScreen(node);
+  } else if (type == "player") {
+    playerScreen(node);  // from a list (tiles show the player in place)
   } else if (type == "folder") {
     if (String(node["binding"] | "") == "message_inbox") {
       notice("inbox", label + "\nNo messages\n(inbox not built yet)", LV_SYMBOL_ENVELOPE,
              lv_color_white());
-    } else if (isSettingsFolder(node["children"].as<JsonArrayConst>())) {
-      settingsListScreen(node["children"].as<JsonArrayConst>(), label);
     } else {
       showLevel(node["children"].as<JsonArrayConst>(), label, false);
     }

@@ -231,7 +231,7 @@ the burned-in default.
         {
           "id": "restore-config",
           "type": "action",
-          "label": "Restore Default Config",
+          "label": "Restore config",
           "icon": "icon_restore",
           "action": "restoreDefaultConfig"
         },
@@ -415,7 +415,9 @@ provisioned to NVS separately, never stored in the JSON config alongside
   lights its tile immediately; nothing re-checks until the page is opened
   again (no polling, no pushes).
 - **`switch`** — leaf with two states, on and off, shown as a toggle on its
-  menu item (icon lit when on). Each tap flips it and publishes a task
+  menu item (icon lit when on; a `spotify-like` switch, the Spotify
+  "Liked" card, is just its heart: intense red when liked, grey when not).
+  Each tap flips it and publishes a task
   exactly like `task` does (§6.3), with `switch.payload` plus
   `state: "on" | "off"` plus that state's own optional object, so each state
   can carry different data:
@@ -439,10 +441,26 @@ provisioned to NVS separately, never stored in the JSON config alongside
   `spotify-player` task: `{ "id": "spotify-player", "type": "player",
   "label": "Player", "player": { "taskId": "spotify-player", "qos": 1 } }`.
   Paging puts it on a page of its own (other items still go two to a page).
-  It shows the song (scrolling when long), artist and device, a progress bar
-  with elapsed and total time, and previous / play-pause / next buttons. The
-  knob's push plays or pauses. It sends the task with `payload.cmd`
-  (`state`, `toggle`, `next`, `prev`) and reads the reply's player state;
+  It uses the whole screen, with no header and no back button (swipe
+  right or down, BOOT or a long push go back): the like heart top-right
+  (intense red when the song is in Liked Songs, grey otherwise; a tap likes
+  or unlikes it, as does the knob's push; it stays in step with any
+  `spotify-like` switch in the menu, such as the Spotify "Liked" card, both
+  ways), the song from the left edge to the heart (scrolling when long),
+  artist and
+  device, a progress bar with elapsed and total time, and previous /
+  play-pause / next buttons. The knob's turn is the volume (5 % a detent,
+  sent coalesced as an exact level), its push likes or unlikes the song
+  (play / pause is its button), and a long
+  push goes on to the next page. When Spotify can't set the device's volume
+  (a phone), the knob sends the phone's volume keys over the panel's
+  Bluetooth HID link instead, one phone step a detent (the level shown is
+  an estimate: phones don't report it). It sends the task with `payload.cmd`
+  (`state`, `toggle`, `next`, `prev`, `volume` with `payload.volume`,
+  `like` with `payload.state`) and reads the reply's player state
+  (including `liked`); with list navigation it keeps a page of its own
+  unless `"listView": "row"` makes it a row that opens it (see List
+  navigation);
   while the page is open it asks for the state every 5 s and when the song
   should have ended, and moves the progress bar locally in between. A press
   changes the play button at once, then the reply confirms it. No `shortcut`
@@ -513,10 +531,25 @@ provisioned to NVS separately, never stored in the JSON config alongside
   event `{ "componentId": "device", "eventType": "brightness", "value" }`,
   so the console shows it and the Core's `brightness` command when the
   panel comes online doesn't undo it).
-  A folder whose items are all local actions (Settings) shows as a list,
-  one row per item with its current value on the right (brightness,
-  timeouts, the shortcut's item), instead of tiles: the knob moves the
-  highlight, its push or a tap opens the row.
+  `"navigation"` (Settings > Navigation: shows the layout in use, Tiles or
+  List, and a tap switches to the other; kept in NVS, and until it's
+  picked the config's `navigation` applies).
+- **List navigation.** A menu level can show as a scrolling list, one row
+  per item, instead of two tiles per page: always for a folder whose items
+  are all local actions (Settings), and for every level with the config's
+  top-level `"navigation": "list"` (default `"tiles"`) or the panel's
+  Settings > Navigation. The list uses the whole screen: the header (the
+  connection state and alert badge on home, "< Folder" elsewhere) is its
+  first row and scrolls away with the rest. Rows show the icon, the label,
+  and on the right a switch's toggle, a setting's current value
+  (brightness, timeouts, the shortcut's item, navigation), a task's status
+  badge, or a chevron. Same input as tiles: the knob moves the highlight
+  (left past the first row backs out of a folder), its push or a tap opens;
+  back, BOOT, a swipe right or down close. Any item's `"listView"` picks
+  how it shows in a list: `"card"` keeps it a tile, two to a page as in
+  tiles navigation (a player alone, its whole page), `"row"` makes it a
+  row. Players default to card, everything else to row; runs of rows share
+  a list page. Pages swipe like tiles, with dots in the header row.
   Handled by
   `app/system_actions.cpp/.h` (POC: `menu.cpp`, `phone_hid.cpp`).
 

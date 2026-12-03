@@ -517,7 +517,8 @@ provisioned to NVS separately, never stored in the JSON config alongside
   `"phoneVolume"` is accepted as an older name), and
   `"screenDim"` (how long without input before the backlight dims — Never,
   10 s … 10 min, default 30 s; an on-device setting kept in NVS, not in the
-  config; the touch that wakes a dimmed screen does nothing else),
+  config; a touch on a dimmed screen wakes it and still acts, since the
+  screen can be seen; a knob or button input that wakes it does nothing else),
   `"shortcut"` (picks the menu item the physical shortcut button runs, from
   the items the config marks with a `shortcut` field — see below; kept in
   NVS by node id, so it survives config pushes as long as that id stays in

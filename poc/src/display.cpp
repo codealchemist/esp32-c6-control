@@ -173,9 +173,10 @@ bool simRead(int16_t &x, int16_t &y) {
   return true;
 }
 
-// Auto-dim (displaySetAutoDim): backlight drops after a stretch of no input;
-// the next touch only wakes it — that whole press is hidden from LVGL so it
-// can't also press whatever is under the finger.
+// Auto-dim (displaySetAutoDim): backlight drops after a stretch of no input.
+// A touch on a dimmed screen wakes it and still goes through (the screen can
+// be seen); on an off screen it only wakes it: that whole press is hidden
+// from LVGL so it can't also press whatever is under the unseen finger.
 uint32_t gAutoDimMs = 0;  // 0 = never
 uint32_t gAutoOffMs = 0;  // 0 = never
 enum class Screen { On, Dimmed, Off } gScreen = Screen::On;
@@ -186,8 +187,8 @@ void lvglTouchReadCb(lv_indev_t *, lv_indev_data_t *data) {
   int16_t x, y;
   bool pressed = gSim.active ? simRead(x, y) : touchRead(x, y);
   if (pressed && gScreen != Screen::On) {
+    if (gScreen == Screen::Off) gSwallowTouch = true;
     displayNoteActivity();  // wakes
-    gSwallowTouch = true;
   }
   if (gSwallowTouch) {
     if (pressed) pressed = false;

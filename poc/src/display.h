@@ -35,7 +35,8 @@ void displaySetAutoOff(uint32_t seconds);
 
 // Input happened (buttons, encoder, serial stand-ins): restarts the idle
 // timer, and wakes a dimmed or off screen. True if it was asleep — callers then drop
-// that input, so a wake press does nothing else. Touch is handled inside.
+// that input, so a wake press does nothing else. Touch is handled inside: it
+// goes through on a dimmed screen and only wakes an off one.
 bool displayNoteActivity();
 
 // Counts wakes from dimmed/off, so a screen loop can notice "the user is

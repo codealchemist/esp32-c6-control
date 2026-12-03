@@ -401,7 +401,8 @@ struct PendingSwitch {
 
 // The Spotify "Liked" switch and the player's heart show the same thing: a
 // switch whose task is "spotify-like".
-constexpr uint32_t kLikedRed = 0xFF1744;  // a liked song's heart
+constexpr uint32_t kLikedRed = 0xFF1744;    // a liked song's heart
+constexpr uint32_t kUnlikedGrey = 0x2E2E2E;  // not liked: dark, so red stands out from afar
 bool isLikeSwitch(JsonObjectConst n) {
   return String(n["type"] | "") == "switch" && String(n["switch"]["payload"]["taskId"] | "") == "spotify-like";
 }
@@ -2665,7 +2666,7 @@ void playerRefresh() {
     // can't be liked (or isn't known yet).
     const bool can = gPlayer.active && gPlayer.liked >= 0;
     lv_obj_set_style_image_recolor(gPlayerUi.heart,
-                                   gPlayer.liked == 1 ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_GREY), 0);
+                                   gPlayer.liked == 1 ? lv_color_hex(kLikedRed) : lv_color_hex(kUnlikedGrey), 0);
     lv_obj_set_style_image_opa(gPlayerUi.heart, can ? LV_OPA_COVER : LV_OPA_30, 0);
   }
 }
@@ -2876,7 +2877,8 @@ void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected, bool full = 
   gPlayerUi.by = lv_label_create(scr);
   lv_obj_set_style_text_font(gPlayerUi.by, &lv_font_montserrat_14, 0);
   lv_obj_set_width(gPlayerUi.by, kW - 24);
-  lv_label_set_long_mode(gPlayerUi.by, LV_LABEL_LONG_DOT);
+  lv_label_set_long_mode(gPlayerUi.by, LV_LABEL_LONG_SCROLL_CIRCULAR);  // one line, scrolls when long
+  lv_obj_set_style_anim_duration(gPlayerUi.by, lv_anim_speed_clamped(30, 1000, 20000), 0);
   lv_label_set_text(gPlayerUi.by, "");
   lv_obj_set_pos(gPlayerUi.by, 12, 66 + dy);
 
@@ -3162,6 +3164,7 @@ void drawList(JsonArrayConst nodes, const PageSpan &span, size_t page, size_t pa
     const lv_color_t iconColor = dimmed      ? dimGrey
                                  : !isSwitch ? lv_color_white()
                                  : on        ? (isLikeSwitch(node) ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_AMBER))
+                                 : isLikeSwitch(node) ? lv_color_hex(kUnlikedGrey)
                                              : lv_palette_darken(LV_PALETTE_GREY, 1);
     if (const lv_image_dsc_t *art = iconImage(node["icon"] | "")) {
       lv_obj_t *icon = lv_image_create(row);
@@ -3383,6 +3386,7 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     const lv_color_t iconColor = dimmed    ? dimGrey
                                  : !isSwitch ? lv_color_white()
                                  : on        ? (likeTile ? lv_color_hex(kLikedRed) : lv_palette_main(LV_PALETTE_AMBER))
+                                 : likeTile  ? lv_color_hex(kUnlikedGrey)
                                              : lv_palette_darken(LV_PALETTE_GREY, 1);
 
     // Config icon artwork (64px, §12) when it exists, else a 48px symbol in

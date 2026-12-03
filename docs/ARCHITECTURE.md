@@ -416,7 +416,7 @@ provisioned to NVS separately, never stored in the JSON config alongside
   again (no polling, no pushes).
 - **`switch`** — leaf with two states, on and off, shown as a toggle on its
   menu item (icon lit when on; a `spotify-like` switch, the Spotify
-  "Liked" card, is just its heart: intense red when liked, grey when not).
+  "Liked" card, is just its heart: intense red when liked, dark grey when not).
   Each tap flips it and publishes a task
   exactly like `task` does (§6.3), with `switch.payload` plus
   `state: "on" | "off"` plus that state's own optional object, so each state
@@ -443,12 +443,11 @@ provisioned to NVS separately, never stored in the JSON config alongside
   Paging puts it on a page of its own (other items still go two to a page).
   It uses the whole screen, with no header and no back button (swipe
   right or down, BOOT or a long push go back): the like heart top-right
-  (intense red when the song is in Liked Songs, grey otherwise; a tap likes
+  (intense red when the song is in Liked Songs, dark grey otherwise; a tap likes
   or unlikes it, as does the knob's push; it stays in step with any
   `spotify-like` switch in the menu, such as the Spotify "Liked" card, both
   ways), the song from the left edge to the heart (scrolling when long),
-  artist and
-  device, a progress bar with elapsed and total time, and previous /
+  artist and device on one line (scrolling when long), a progress bar with elapsed and total time, and previous /
   play-pause / next buttons. The knob's turn is the volume (5 % a detent,
   sent coalesced as an exact level), its push likes or unlikes the song
   (play / pause is its button), and a long

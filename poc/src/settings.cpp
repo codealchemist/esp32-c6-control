@@ -45,6 +45,21 @@ String settingsShortcut() {
   return v;
 }
 
+String settingsStartView() {
+  Preferences p;
+  p.begin(kNamespace, true);
+  const String v = p.isKey("start") ? p.getString("start", "") : String("");
+  p.end();
+  return v;
+}
+
+void settingsSetStartView(const String &v) {
+  Preferences p;
+  p.begin(kNamespace, false);
+  p.putString("start", v);
+  p.end();
+}
+
 void settingsSetShortcut(const String &nodeId) {
   Preferences p;
   p.begin(kNamespace, false);

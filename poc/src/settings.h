@@ -33,6 +33,14 @@ void settingsSetSwitchSyncSec(uint32_t seconds);
 String settingsShortcut();
 void settingsSetShortcut(const String &nodeId);
 
+// Start view (Settings > Start view): the menu item opened at boot outside
+// dashboard mode. kStartConfig = the config's "startView"; kStartMenu = the
+// menu; otherwise a node id.
+constexpr const char *kStartConfig = "";
+constexpr const char *kStartMenu = "-";
+String settingsStartView();
+void settingsSetStartView(const String &v);
+
 // The panel's alias: its name in the web console, sent by the Core
 // ({ "action": "alias", "value": "..." }). "" = none. Shown in the home
 // header so panels are easy to tell apart.

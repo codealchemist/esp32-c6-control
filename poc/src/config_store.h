@@ -63,6 +63,12 @@ bool configWeatherAlerts();
 // Settings > Navigation can override it.
 bool configListNavigation();
 
+// The config's "startView": the id of the menu item (a folder, player, level,
+// or the weather or dashboard action) the panel opens at boot outside
+// dashboard mode; "" = the menu. Settings > Start view can override it.
+String configStartView();
+bool configStartable(JsonObjectConst n);  // may be a start view
+
 // "weather": { "popup" }: a new alert takes the whole screen until any input.
 // Default: on in dashboard mode, off otherwise (the header's alert badge and
 // the Weather screen's Alerts page still show it).

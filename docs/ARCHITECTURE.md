@@ -533,7 +533,17 @@ provisioned to NVS separately, never stored in the JSON config alongside
   panel comes online doesn't undo it).
   `"navigation"` (Settings > Navigation: shows the layout in use, Tiles or
   List, and a tap switches to the other; kept in NVS, and until it's
-  picked the config's `navigation` applies).
+  picked the config's `navigation` applies), and
+  `"startView"` (Settings > Start view: picks what the panel opens at boot,
+  from "Config: …" (the config's top-level `"startView"`, the default),
+  "Menu", or any folder, player, level, or weather or dashboard action in
+  the menu; kept in NVS by node id).
+- **Start view.** Outside dashboard mode the panel opens its start view at
+  boot, over the menu, so back lands on the menu. It is Settings > Start
+  view's pick, else the config's top-level `"startView"` (a menu item's id,
+  which the validator checks is a folder, player, level, or the `weather`
+  or `dashboard` action), else the menu. Dashboard mode ignores it: the
+  panel boots into the dashboard.
 - **List navigation.** A menu level can show as a scrolling list, one row
   per item, instead of two tiles per page: always for a folder whose items
   are all local actions (Settings), and for every level with the config's

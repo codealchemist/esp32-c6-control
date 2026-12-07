@@ -55,6 +55,11 @@ bool iconKnown(const char *id) {
 
 // --- Validation (§5.2, §5.2.1) -----------------------------------------------
 
+// What a start view may be: something that opens a view of its own.
+bool startViewType(const String &t) {
+  return t == "folder" || t == "player" || t == "level" || t == "action:weather" || t == "action:dashboard";
+}
+
 struct Validator {
   ConfigSummary &s;
   bool printTree = true;
@@ -126,7 +131,7 @@ struct Validator {
 
     if (id.isEmpty()) error(where, "missing id");
     else if (!ids.insert(id).second) error(where, "duplicate id");
-    else types[id] = type;
+    else types[id] = type == "action" ? "action:" + String(n["action"] | "") : type;
     if (label.isEmpty()) error(where, "missing label");
 
     const char *icon = n["icon"] | static_cast<const char *>(nullptr);
@@ -260,7 +265,7 @@ struct Validator {
       if (action != "reprovision" && action != "restoreDefaultConfig" && action != "showAbout" &&
           action != "volume" && action != "phoneVolume" && action != "screenDim" &&
           action != "screenOff" && action != "switchSync" && action != "screenBrightness" &&
-          action != "navigation" &&
+          action != "navigation" && action != "startView" &&
           action != "shortcut" && action != "weather" && action != "dashboard") {
         error(where, "unknown action '" + action + "'");
       }
@@ -287,6 +292,15 @@ struct Validator {
   //                { "show": "device", "page": "connection" } ],
   //     "refreshMinutes": 10 }
   // "weather": { "alerts": true | false } (optional).
+  // "startView": the item a panel opens at boot outside dashboard mode.
+  void checkStartView(JsonVariantConst v) {
+    if (v.isNull()) return;
+    const String id = v | "";
+    auto t = types.find(id);
+    if (t == types.end()) error("startView", "no menu item '" + id + "'");
+    else if (!startViewType(t->second)) error("startView", "'" + id + "' must be a folder, player, level, or a weather or dashboard action");
+  }
+
   void checkWeather(JsonVariantConst w) {
     if (w.isNull()) return;
     if (!w.is<JsonObjectConst>()) return error("weather", "must be an object");
@@ -395,6 +409,7 @@ ConfigSummary configLoad() {
   for (JsonVariantConst n : doc["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
   v.checkDashboard(doc["dashboard"]);
   v.checkWeather(doc["weather"]);
+  v.checkStartView(doc["startView"]);
   Serial.printf("[Config] %d task(s), %d switch(es), %d folder(s), %d action(s), %d param(s); "
                 "%d error(s), %d warning(s)\n",
                 gSummary.tasks, gSummary.switches, gSummary.folders, gSummary.actions, gSummary.params,
@@ -470,6 +485,7 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     for (JsonVariantConst n : incoming["menu"].as<JsonArrayConst>()) v.checkNode(n, "", 1);
     v.checkDashboard(incoming["dashboard"]);
     v.checkWeather(incoming["weather"]);
+    v.checkStartView(incoming["startView"]);
     if (probe.errors == 0) outcome = PushResult::Applied;
   }
   result["configVersion"] = incoming["configVersion"] | 0;
@@ -487,11 +503,13 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
     serializeJson(incoming["dashboard"], inMenu);
     serializeJson(incoming["weather"], inMenu);
     serializeJson(incoming["navigation"], inMenu);
+    serializeJson(incoming["startView"], inMenu);
     if (haveActive) {
       serializeJson(active["menu"], curMenu);
       serializeJson(active["dashboard"], curMenu);
       serializeJson(active["weather"], curMenu);
       serializeJson(active["navigation"], curMenu);
+      serializeJson(active["startView"], curMenu);
     }
     if (haveActive && inMenu == curMenu &&
         (incoming["configVersion"] | 0) == (active["configVersion"] | 0)) {
@@ -524,6 +542,13 @@ PushResult configApplyPushed(const String &json, String &resultJson) {
 
 JsonArrayConst configMenu() { return gActive["menu"].as<JsonArrayConst>(); }
 JsonObjectConst configDashboard() { return gActive["dashboard"].as<JsonObjectConst>(); }
+
+String configStartView() { return gActive["startView"] | ""; }
+
+bool configStartable(JsonObjectConst n) {
+  const String type = n["type"] | "";
+  return startViewType(type == "action" ? "action:" + String(n["action"] | "") : type);
+}
 
 bool configListNavigation() { return String(gActive["navigation"] | "") == "list"; }
 

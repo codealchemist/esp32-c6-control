@@ -213,6 +213,12 @@
           "action": "navigation"
         },
         {
+          "id": "start-view",
+          "type": "action",
+          "label": "Start view",
+          "action": "startView"
+        },
+        {
           "id": "screen-dim",
           "type": "action",
           "label": "Screen dimming",

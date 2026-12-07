@@ -92,6 +92,7 @@ const char *nodeSymbol(JsonObjectConst n) {
     if (a == "navigation") return LV_SYMBOL_LIST;
     if (a == "switchSync") return LV_SYMBOL_REFRESH;
     if (a == "shortcut") return LV_SYMBOL_KEYBOARD;
+    if (a == "startView") return LV_SYMBOL_HOME;
     if (a == "weather") return LV_SYMBOL_EYE_OPEN;
     return LV_SYMBOL_SETTINGS;
   }
@@ -1263,6 +1264,8 @@ void brightnessScreen(JsonObjectConst node, const String &label) {
 }
 
 void shortcutPickerScreen(const String &title);  // Shortcut button section, below
+void startViewPickerScreen(const String &title);
+String startViewText();
 void weatherScreen(int startPage = 0);           // Weather section, below
 void dashboardScreen(bool asHome);               // Dashboard section, below
 bool dashboardDue();
@@ -1295,6 +1298,8 @@ void runAction(JsonObjectConst node) {
     dashboardScreen(false);
   } else if (action == "shortcut") {
     shortcutPickerScreen(node["label"] | "Shortcut button");
+  } else if (action == "startView") {
+    startViewPickerScreen(node["label"] | "Start view");
   } else if (action == "switchSync") {
     timeoutScreen(kSwitchSyncSetting, node, node["label"] | "Switch sync");
   } else if (action == "showAbout") {
@@ -1461,12 +1466,10 @@ void onPickTap(lv_event_t *e) {
   inputInject(InputEvent::EncoderPressShort);
 }
 
-void shortcutPickerScreen(const String &title) {
-  std::vector<ShortcutChoice> choices;
-  collectShortcutChoices(configMenu(), "", choices);
-  const String current = settingsShortcut();
-
-  lv_obj_t *scr = uiBlankScreen("shortcut-picker");
+// A list to pick one row from (tap, or turn + push); back closes. Returns
+// the row picked, or -1 if closed without picking.
+int pickScreen(const String &title, const char *logTag, const std::vector<String> &texts, int selected) {
+  lv_obj_t *scr = uiBlankScreen("picker");
   lv_obj_add_event_cb(scr, onGesture, LV_EVENT_GESTURE, nullptr);  // swipe right = back
   takeSwipe();
   makePageHeader(scr, title);
@@ -1480,10 +1483,7 @@ void shortcutPickerScreen(const String &title) {
   lv_obj_set_scroll_dir(list, LV_DIR_VER);
 
   std::vector<lv_obj_t *> rows;
-  int selected = 0;
-  for (size_t i = 0; i <= choices.size(); i++) {
-    const bool none = i == 0;
-    const String id = none ? String("") : String(choices[i - 1].node["id"] | "");
+  for (size_t i = 0; i < texts.size(); i++) {
     lv_obj_t *row = lv_obj_create(list);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), 34);
@@ -1496,22 +1496,19 @@ void shortcutPickerScreen(const String &title) {
     lv_obj_add_event_cb(row, onPickTap, LV_EVENT_CLICKED,
                         reinterpret_cast<void *>(static_cast<intptr_t>(i)));
     lv_obj_t *l = lv_label_create(row);
-    const String text = none ? String(LV_SYMBOL_CLOSE "  None")
-                             : String(nodeSymbol(choices[i - 1].node)) + "  " + choices[i - 1].path;
-    lv_label_set_text(l, text.c_str());
+    lv_label_set_text(l, texts[i].c_str());
     lv_obj_set_width(l, LV_PCT(100) );
     lv_obj_set_style_pad_left(l, 10, 0);
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
-    if (id == current) {
-      selected = i;
+    if (static_cast<int>(i) == selected) {
       lv_obj_set_style_text_color(l, lv_palette_main(LV_PALETTE_BLUE), 0);
       lv_obj_set_style_border_width(row, 2, 0);
       lv_obj_set_style_border_color(row, lv_palette_main(LV_PALETTE_BLUE), 0);
     }
     rows.push_back(row);
   }
-  int focus = selected;
+  int focus = selected < 0 ? 0 : selected;
   auto showFocus = [&]() {
     for (size_t i = 0; i < rows.size(); i++) {
       lv_obj_set_style_bg_color(rows[i], lv_color_hex(static_cast<int>(i) == focus ? 0x2E3A4A : 0x1C1C1C), 0);
@@ -1520,7 +1517,7 @@ void shortcutPickerScreen(const String &title) {
   };
   showFocus();
 
-  Serial.printf("[Shortcut] picker: %u choice(s); tap one, or turn + push; back closes\n",
+  Serial.printf("[%s] picker: %u choice(s); tap one, or turn + push; back closes\n", logTag,
                 (unsigned)rows.size());
   gPickTapped = -1;
   while (true) {
@@ -1528,29 +1525,86 @@ void shortcutPickerScreen(const String &title) {
     const InputEvent ev = inputPoll();
     if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
       if (takeSwipe()) {
-        if (ev == InputEvent::EncoderCCW) return;  // swipe right: back
+        if (ev == InputEvent::EncoderCCW) return -1;  // swipe right: back
         continue;
       }
       focus = (focus + (ev == InputEvent::EncoderCW ? 1 : static_cast<int>(rows.size()) - 1)) %
               static_cast<int>(rows.size());
       showFocus();
     } else if (ev == InputEvent::EncoderPressShort) {
-      const int pick = gPickTapped >= 0 ? gPickTapped : focus;
-      const String id = pick == 0 ? String("") : String(choices[pick - 1].node["id"] | "");
-      settingsSetShortcut(id);
-      Serial.printf("[Shortcut] assigned: %s\n",
-                    pick == 0 ? "none" : choices[pick - 1].path.c_str());
-      return;
+      return gPickTapped >= 0 ? gPickTapped : focus;
     } else if (ev == InputEvent::ShortcutPress) {
       inputInject(ev);  // close, then the menu runs it
-      return;
+      return -1;
     } else if (ev != InputEvent::None) {
-      if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
-      return;  // back button / BOOT / swipe down
+      return -1;  // back button / BOOT / swipe down
     }
-    if (lv_display_get_inactive_time(nullptr) >= 30000) return;
+    if (lv_display_get_inactive_time(nullptr) >= 30000) return -1;
     delay(5);
   }
+}
+
+void shortcutPickerScreen(const String &title) {
+  std::vector<ShortcutChoice> choices;
+  collectShortcutChoices(configMenu(), "", choices);
+  const String current = settingsShortcut();
+  std::vector<String> texts{LV_SYMBOL_CLOSE "  None"};
+  int selected = 0;
+  for (const ShortcutChoice &c : choices) {
+    if (String(c.node["id"] | "") == current) selected = texts.size();
+    texts.push_back(String(nodeSymbol(c.node)) + "  " + c.path);
+  }
+  const int pick = pickScreen(title, "Shortcut", texts, selected);
+  if (pick < 0) return;
+  settingsSetShortcut(pick == 0 ? String("") : String(choices[pick - 1].node["id"] | ""));
+  Serial.printf("[Shortcut] assigned: %s\n", pick == 0 ? "none" : choices[pick - 1].path.c_str());
+}
+
+// --- Start view (local action "startView") ------------------------------------------
+//
+// The menu item opened at boot outside dashboard mode: the config's
+// "startView" unless Settings > Start view picks the menu or another item
+// (kept in NVS by node id).
+
+void collectStartChoices(JsonArrayConst nodes, const String &prefix, std::vector<ShortcutChoice> &out) {
+  for (JsonObjectConst n : nodes) {
+    const String path = prefix.isEmpty() ? String(n["label"] | "?") : prefix + " / " + (n["label"] | "?");
+    if (configStartable(n)) out.push_back({n, path});
+    if (String(n["type"] | "") == "folder") collectStartChoices(n["children"].as<JsonArrayConst>(), path, out);
+  }
+}
+
+// The start view in effect: a node, or null for the menu.
+JsonObjectConst startViewNode() {
+  const String s = settingsStartView();
+  const String id = s == kStartConfig ? configStartView() : s == kStartMenu ? String("") : s;
+  if (id.isEmpty()) return JsonObjectConst();
+  JsonObjectConst n = findNode(configMenu(), id);
+  return !n.isNull() && configStartable(n) ? n : JsonObjectConst();
+}
+
+String startViewText() {
+  JsonObjectConst n = startViewNode();
+  return n.isNull() ? String("Menu") : String(n["label"] | "?");
+}
+
+void startViewPickerScreen(const String &title) {
+  std::vector<ShortcutChoice> choices;
+  collectStartChoices(configMenu(), "", choices);
+  const String current = settingsStartView();
+  JsonObjectConst cfg = findNode(configMenu(), configStartView());
+  std::vector<String> texts{String(LV_SYMBOL_SETTINGS "  Config: ") + (cfg.isNull() ? "Menu" : (cfg["label"] | "?")),
+                            LV_SYMBOL_HOME "  Menu"};
+  int selected = current == kStartConfig ? 0 : current == kStartMenu ? 1 : -1;
+  for (const ShortcutChoice &c : choices) {
+    if (String(c.node["id"] | "") == current) selected = texts.size();
+    texts.push_back(String(nodeSymbol(c.node)) + "  " + c.path);
+  }
+  const int pick = pickScreen(title, "Start view", texts, selected < 0 ? 0 : selected);
+  if (pick < 0) return;
+  settingsSetStartView(pick == 0 ? String(kStartConfig) : pick == 1 ? String(kStartMenu)
+                                                                  : String(choices[pick - 2].node["id"] | ""));
+  Serial.printf("[Start view] %s\n", startViewText().c_str());
 }
 
 // --- Weather (local action "weather") ----------------------------------------------
@@ -3008,6 +3062,7 @@ String settingValue(JsonObjectConst n) {
     const uint8_t nav = settingsNavigation();
     return (nav == kNavConfig ? configListNavigation() : nav == kNavList) ? "List" : "Tiles";
   }
+  if (a == "startView") return startViewText();
   if (a == "shortcut") {
     const String id = settingsShortcut();
     if (id.isEmpty()) return "None";
@@ -4234,7 +4289,16 @@ void menuHome() {
     JsonDocument d;
     if (weatherAsk("weather", nullptr, d, 3000)) setAlerts(d["result"]["alerts"].as<JsonArrayConst>());
   }
-  if (dashboardMode()) gDashboardEnter = true;  // boots into the dashboard
+  if (dashboardMode()) {
+    gDashboardEnter = true;  // boots into the dashboard
+  } else {
+    // The start view: opened over the menu, so back lands on the menu.
+    JsonObjectConst start = startViewNode();
+    if (!start.isNull()) {
+      Serial.printf("[Menu] start view: %s\n", (const char *)(start["id"] | "?"));
+      openNode(start, "");
+    }
+  }
   showLevel(configMenu(), "Menu", true);
 }
 

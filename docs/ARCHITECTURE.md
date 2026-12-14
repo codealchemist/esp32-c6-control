@@ -895,6 +895,18 @@ ui shows a transient toast/status then returns to NAVIGATE
 
 ### 6.4 Inbound message flow
 
+**As built (pull model):** the Core keeps the messages (its own notices,
+e.g. the Pi reconnecting its Wi-Fi; nodrige `src/messages`) and sends
+`{ componentId: "device", action: "messages", value: "<newest id>" }` when
+the panel comes online and when a message arrives. The panel keeps the
+newest id it has opened in NVS (`msgseen`) and shows the difference as a
+blue count on the Messages tile. Opening the inbox asks the `messages` task
+(newest 8: `{ last, items: [{ id, lv, ti, ago }] }`), marks them read, and
+lists them (unread with a dot, warnings with a warning sign); picking one
+asks the `message` task `{ id }` for its text. Nothing is stored on the
+panel, so messages from while it was offline show once it's back. The
+design below (pushed messages kept on the panel) was the original plan.
+
 ```
 Server sends a command on the device's mqtt.topics.commands topic:
     { action: "message", text, icon?, id?, timestamp? }

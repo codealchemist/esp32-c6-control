@@ -35,3 +35,8 @@ void menuSetAlias(const String &alias);
 // Screen brightness from the Core ({ "action": "brightness", "value": 5-100 }):
 // saved and applied (the awake level; dimming still dims).
 void menuSetBrightness(int percent);
+
+// The Core's newest message id ({ "action": "messages", "value": "<id>" }),
+// sent when the panel comes online and when a message arrives: the Messages
+// tile shows how many are unread.
+void menuSetMessagesLatest(uint32_t id);

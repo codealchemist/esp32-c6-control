@@ -99,6 +99,11 @@ uint8_t settingsBrightness() {
 void settingsSetBrightness(uint8_t percent) { putU(kBrightnessKey, percent); }
 uint8_t brightnessLevel(uint8_t percent) { return (uint8_t)((percent * 255 + 50) / 100); }
 
+uint32_t settingsMessagesSeen() { return getU("msgseen", 0); }
+void settingsSetMessagesSeen(uint32_t id) {
+  if (id != settingsMessagesSeen()) putU("msgseen", id);
+}
+
 // Cached: the menu asks on every redraw.
 static int gNav = -1;
 uint8_t settingsNavigation() {

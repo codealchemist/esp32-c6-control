@@ -2494,6 +2494,38 @@ void showLinkState(lv_obj_t *label, Link l) {
 // Set by menuSetAlias() (end of file): the home header redraws.
 bool gAliasChanged = false;
 
+// --- Messages inbox (the "message_inbox" folder binding, §6.4) -------------------
+// The Core keeps the messages (its own notices, e.g. the Pi reconnecting its
+// Wi-Fi) and tells the panel the newest id; the tile shows how many arrived
+// since the inbox was last opened. Opening it asks the Core for the list.
+uint32_t gMsgLatest = 0;
+bool gMsgChanged = false;  // the unread count changed: redraw the menu
+
+uint32_t unreadMessages() {
+  const uint32_t seen = settingsMessagesSeen();
+  return gMsgLatest > seen ? gMsgLatest - seen : 0;
+}
+
+bool isInbox(JsonObjectConst n) { return String(n["binding"] | "") == "message_inbox"; }
+
+// A blue count at a tile's top-right corner (a list row: its right end).
+void drawUnreadBadge(lv_obj_t *cell, uint32_t n, bool row) {
+  lv_obj_t *dot = lv_obj_create(cell);
+  lv_obj_remove_style_all(dot);
+  lv_obj_set_size(dot, 26, 26);
+  lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(dot, lv_palette_main(LV_PALETTE_BLUE), 0);
+  lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+  if (row) lv_obj_align(dot, LV_ALIGN_RIGHT_MID, -36, 0);
+  else lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -6, 6);
+  lv_obj_t *t = lv_label_create(dot);
+  lv_label_set_text(t, n > 9 ? "9+" : String(n).c_str());
+  lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(t, lv_color_white(), 0);
+  lv_obj_center(t);
+}
+
 // --- Connection screen ---------------------------------------------------------
 //
 // When the saved server stops answering for 20 s, the panel searches the
@@ -3311,6 +3343,7 @@ void drawList(JsonArrayConst nodes, const PageSpan &span, size_t page, size_t pa
       drawBadge(row, *b);
       lv_obj_align(lv_obj_get_child(row, -1), LV_ALIGN_RIGHT_MID, -10, 0);
     }
+    if (isInbox(node) && unreadMessages()) drawUnreadBadge(row, unreadMessages(), true);
 
     lv_obj_t *name = lv_label_create(row);
     lv_label_set_text(name, node["label"] | "?");
@@ -3544,6 +3577,7 @@ Grid drawGrid(JsonArrayConst nodes, const std::vector<PageSpan> &spans, size_t p
     lv_obj_align(name, LV_ALIGN_TOP_MID, 0, withToggle ? 64 : top + 64 + 8);
 
     if (const TaskBadge *b = badgeFor(node["id"] | "")) drawBadge(cell, *b);
+    if (isInbox(node) && unreadMessages()) drawUnreadBadge(cell, unreadMessages(), false);
   }
   return g;
 }
@@ -3629,6 +3663,10 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
       if (gAliasChanged) {
         gAliasChanged = false;
         break;  // redraw the header
+      }
+      if (gMsgChanged) {
+        gMsgChanged = false;
+        break;  // redraw: the Messages tile's unread count
       }
       // Dashboard mode: after 30 s idle (or at boot / when switched on) the
       // dashboard takes over; folders close back to the top first.
@@ -3737,6 +3775,119 @@ void showLevel(JsonArrayConst nodes, const String &title, bool root) {
   }
 }
 
+// Asks the Core a task as if from item `nodeId` and waits for the answer
+// (pumping the app). True on an "ok" reply.
+bool coreAsk(const char *nodeId, const char *taskId, uint32_t id, JsonDocument &out, uint32_t waitMs = 8000) {
+  if (!netMqttIsConnected()) return false;
+  JsonDocument node, spec, extra;
+  node["id"] = nodeId;
+  spec["payload"]["taskId"] = taskId;
+  spec["qos"] = 1;
+  spec["expectsResult"] = true;
+  if (id) extra["id"] = id;
+  String requestId, json;
+  if (!publishTask(node.as<JsonObjectConst>(), spec.as<JsonObjectConst>(), extra.as<JsonObjectConst>(), requestId))
+    return false;
+  const uint32_t start = millis();
+  while (millis() - start < waitMs) {
+    appPump();
+    if (appTakeTaskResult(requestId, json)) {
+      out.clear();
+      deserializeJson(out, json);
+      return String(out["result"]["status"] | "") == "ok";
+    }
+    delay(5);
+  }
+  return false;
+}
+
+// One message, full text; the knob or a drag scrolls. Back, a push or BOOT
+// return to the list.
+void messageScreen(uint32_t id) {
+  JsonDocument d;
+  lv_obj_t *scr = uiBlankScreen("message");
+  makePageHeader(scr, "Message");
+  wxLoading(scr);
+  displayTick();
+  const bool ok = coreAsk("messages", "message", id, d);
+  scr = uiBlankScreen("message");
+  makePageHeader(scr, ok ? String(d["result"]["ti"] | "Message") : String("Message"));
+  lv_obj_t *box = lv_obj_create(scr);
+  lv_obj_remove_style_all(box);
+  lv_obj_set_pos(box, 8, 50);
+  lv_obj_set_size(box, 304, 118);
+  lv_obj_set_scroll_dir(box, LV_DIR_VER);
+  lv_obj_add_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *t = lv_label_create(box);
+  lv_obj_set_width(t, 300);
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+  const String ago = d["result"]["ago"] | "";
+  const String text = ok ? String(d["result"]["tx"] | "") + "\n\n" + (ago == "now" ? String("Just now") : ago + " ago")
+                         : String(d["result"]["message"] | "Couldn't load the message");
+  lv_label_set_text(t, text.c_str());
+  lv_obj_set_style_text_color(t, lv_color_white(), 0);
+  Serial.printf("[Inbox] message %u %s\n", (unsigned)id, ok ? "shown" : "unavailable");
+  takeSwipe();
+  while (true) {
+    appPump();
+    const InputEvent ev = inputPoll();
+    if (ev == InputEvent::EncoderCW || ev == InputEvent::EncoderCCW) {
+      if (takeSwipe()) {
+        if (ev == InputEvent::EncoderCCW) return;  // swipe right: back
+        continue;
+      }
+      lv_obj_scroll_by(box, 0, ev == InputEvent::EncoderCW ? -40 : 40, LV_ANIM_ON);  // knob scrolls
+    } else if (ev == InputEvent::ShortcutPress) {
+      inputInject(ev);
+      return;
+    } else if (ev != InputEvent::None) {
+      return;
+    }
+    if (lv_display_get_inactive_time(nullptr) >= 60000) return;
+    delay(5);
+  }
+}
+
+// The inbox: newest first, unread ones marked; picking one shows it, then
+// the list again. Opening it marks everything read.
+void inboxScreen(const String &title) {
+  while (true) {
+    lv_obj_t *scr = uiBlankScreen("inbox");
+    makePageHeader(scr, title);
+    if (netMqttIsConnected()) wxLoading(scr);
+    displayTick();
+    JsonDocument d;
+    if (!coreAsk("messages", "messages", 0, d)) {
+      notice("inbox", title + (netMqttIsConnected() ? "\nCouldn't load messages" : "\nNot connected"),
+             LV_SYMBOL_ENVELOPE, lv_color_white());
+      return;
+    }
+    JsonArrayConst items = d["result"]["items"].as<JsonArrayConst>();
+    const uint32_t last = d["result"]["last"] | 0;
+    const uint32_t seenBefore = settingsMessagesSeen();
+    gMsgLatest = last;
+    settingsSetMessagesSeen(last);
+    gMsgChanged = true;
+    if (items.size() == 0) {
+      notice("inbox", title + "\nNo messages", LV_SYMBOL_ENVELOPE, lv_color_white());
+      return;
+    }
+    std::vector<String> texts;
+    std::vector<uint32_t> ids;
+    for (JsonObjectConst m : items) {
+      const uint32_t id = m["id"] | 0;
+      String t = id > seenBefore ? LV_SYMBOL_BULLET " " : "";
+      if (String(m["lv"] | "") == "w") t += LV_SYMBOL_WARNING " ";
+      t += String(m["ti"] | "") + "  " + (m["ago"] | "");
+      texts.push_back(t);
+      ids.push_back(id);
+    }
+    const int pick = pickScreen(title, "Inbox", texts, -1);
+    if (pick < 0) return;
+    messageScreen(ids[pick]);
+  }
+}
+
 void openNode(JsonObjectConst node, const String &path) {
   const String type = node["type"] | "";
   const String label = node["label"] | "";
@@ -3753,9 +3904,8 @@ void openNode(JsonObjectConst node, const String &path) {
   } else if (type == "player") {
     playerScreen(node);  // from a list (tiles show the player in place)
   } else if (type == "folder") {
-    if (String(node["binding"] | "") == "message_inbox") {
-      notice("inbox", label + "\nNo messages\n(inbox not built yet)", LV_SYMBOL_ENVELOPE,
-             lv_color_white());
+    if (isInbox(node)) {
+      inboxScreen(label);
     } else {
       showLevel(node["children"].as<JsonArrayConst>(), label, false);
     }
@@ -4436,6 +4586,15 @@ void menuSetAlias(const String &alias) {
   settingsSetAlias(alias);
   Serial.println(alias.isEmpty() ? String("[Menu] alias cleared") : "[Menu] alias: " + alias);
   gAliasChanged = true;
+}
+
+void menuSetMessagesLatest(uint32_t id) {
+  // Fewer than seen: the Core's messages were reset; start counting again.
+  if (id < settingsMessagesSeen()) settingsSetMessagesSeen(id);
+  if (id == gMsgLatest) return;
+  gMsgLatest = id;
+  gMsgChanged = true;
+  Serial.printf("[Inbox] newest message %u, %u unread\n", (unsigned)id, (unsigned)unreadMessages());
 }
 
 // Screen brightness from the console (5-100 %): saved and applied now.

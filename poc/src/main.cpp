@@ -384,6 +384,8 @@ void onlineService() {
       menuSetAlias(String(doc["value"] | ""));
     } else if (action == "brightness") {
       menuSetBrightness(doc["value"] | 100);
+    } else if (action == "messages") {
+      menuSetMessagesLatest(String(doc["value"] | "0").toInt());
     } else if (String(doc["action"] | "") == "scene_state") {
       menuSetActiveScenes(doc["active"].as<JsonArrayConst>());
     } else if (String(doc["action"] | "") == "task_result") {

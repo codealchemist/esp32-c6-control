@@ -53,6 +53,11 @@ void settingsSetBrightness(uint8_t percent);
 // The backlight level (0-255) for a brightness percentage.
 uint8_t brightnessLevel(uint8_t percent);
 
+// Messages inbox: the newest message id this panel has opened (unread = the
+// Core's newest id past it).
+uint32_t settingsMessagesSeen();
+void settingsSetMessagesSeen(uint32_t id);
+
 // Menu navigation on this panel: as the config says ("navigation") until it's
 // picked in Settings > Navigation, then always tiles or always a list.
 constexpr uint8_t kNavConfig = 0;

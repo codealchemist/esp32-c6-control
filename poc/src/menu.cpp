@@ -3055,7 +3055,10 @@ void drawPlayer(lv_obj_t *scr, JsonObjectConst node, bool selected, bool full = 
     lv_obj_t *l = lv_label_create(btn);
     lv_label_set_text(l, b.sym);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_color(l, dimmed ? lv_palette_darken(LV_PALETTE_GREY, 2) : lv_color_white(), 0);
+    // Play/pause: the side buttons inverted, their dark grey on the green;
+    // prev / next: light grey, quieter than the play button.
+    lv_obj_set_style_text_color(l, dimmed ? lv_palette_darken(LV_PALETTE_GREY, 2)
+                                   : main ? lv_color_hex(0x1C1C1C) : lv_color_hex(0xB4B4B4), 0);
     lv_obj_center(l);
     if (main) gPlayerUi.play = l;
   }

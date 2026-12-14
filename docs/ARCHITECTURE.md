@@ -437,6 +437,10 @@ provisioned to NVS separately, never stored in the JSON config alongside
   (`switch-state` task with the `on` object's `tuyaScene`; the Core reports
   "on" if any light that scene acts on is on) at boot and on screen wake, at
   most once per the "Switch sync" setting (default 10 min; Never = boot only).
+  A reading that lands within 15 s of a tap is ignored (Tuya reports a
+  light's new state a few seconds late, so it would undo the tap); when the
+  Core can't read any of the scene's lights it answers with an error, and
+  the panel keeps what it shows rather than taking it as "off".
 - **`player`** — a media player that takes a whole page, for the Core's
   `spotify-player` task: `{ "id": "spotify-player", "type": "player",
   "label": "Player", "player": { "taskId": "spotify-player", "qos": 1 } }`.
@@ -543,7 +547,10 @@ provisioned to NVS separately, never stored in the JSON config alongside
   view's pick, else the config's top-level `"startView"` (a menu item's id,
   which the validator checks is a folder, player, level, or the `weather`
   or `dashboard` action), else the menu. Dashboard mode ignores it: the
-  panel boots into the dashboard.
+  panel boots into the dashboard. Full-screen pages (player, level,
+  weather, dashboard) run the shortcut button in place, with its pill on
+  top and a failed switch's notice redrawing the page after, so the start
+  view stays up; only an explicit back leaves it.
 - **List navigation.** A menu level can show as a scrolling list, one row
   per item, instead of two tiles per page: always for a folder whose items
   are all local actions (Settings), and for every level with the config's

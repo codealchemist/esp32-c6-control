@@ -400,6 +400,13 @@ struct PendingSwitch {
   uint32_t deadline = 0;
 } gPendingSwitch;
 
+// The switch tapped last, and when: a state reading that lands soon after
+// is older than the tap (Tuya reports a light's new state some seconds
+// late), so it mustn't undo it.
+constexpr uint32_t kTapWinsMs = 15000;
+String gTappedSwitch;
+uint32_t gTappedAt = 0;
+
 // The Spotify "Liked" switch and the player's heart show the same thing: a
 // switch whose task is "spotify-like".
 constexpr uint32_t kLikedRed = 0xFF1744;    // a liked song's heart
@@ -437,6 +444,8 @@ void toggleSwitch(JsonObjectConst node) {
     return;
   }
   setSwitchState(id, on);
+  gTappedSwitch = id;
+  gTappedAt = millis();
   Serial.printf("[Switch] %s -> %s\n", id, on ? "on" : "off");
   if (isLikeSwitch(node)) playerLikedFromSwitch(on);
   if (spec["expectsResult"] | false) {
@@ -601,8 +610,10 @@ bool pollSwitchSync() {
       const String state = r["result"]["state"] | "";
       if (String(r["result"]["status"] | "") != "ok" || state.isEmpty()) {
         Serial.printf("[Switch] %s: state unknown (%s)\n", id, (r["result"]["message"] | "?"));
-      } else if (gPendingSwitch.active && gPendingSwitch.id == id) {
-        // The user just toggled it; their tap wins over this older reading.
+      } else if ((gPendingSwitch.active && gPendingSwitch.id == id) ||
+                 (gTappedSwitch == id && millis() - gTappedAt < kTapWinsMs)) {
+        // Just toggled: the tap wins over a reading taken around it.
+        Serial.printf("[Switch] %s: %s ignored (just toggled)\n", id, state.c_str());
       } else if ((state == "on") != switchState(p.node)) {
         setSwitchState(id, state == "on");
         Serial.printf("[Switch] %s: now %s (%s)\n", id, state.c_str(), (r["result"]["message"] | ""));
@@ -977,6 +988,9 @@ void onLevelSlider(lv_event_t *e) {
 }
 void onLevelReleased(lv_event_t *) { gLvl.released = true; }
 
+bool runShortcutHere();   // Shortcut button section, below
+bool pollShortcutHere();
+
 void levelScreen(JsonObjectConst node) {
   KnobPage page(node);
   const int lo = node["level"]["min"] | 0;
@@ -1073,9 +1087,17 @@ void levelScreen(JsonObjectConst node) {
         gLvl.turnedAt = millis();
       }
       lastActivity = millis();
+    } else if (ev == InputEvent::ShortcutPress) {
+      if (runShortcutHere()) {  // a dialog replaced the page: open it again
+        levelScreen(node);
+        return;
+      }
     } else if (ev != InputEvent::None) {
-      if (ev == InputEvent::ShortcutPress) inputInject(ev);  // close, then run it
       return;  // back button / BOOT / push
+    }
+    if (pollShortcutHere()) {
+      levelScreen(node);
+      return;
     }
     if (page.idle(lastActivity)) return;
     delay(5);
@@ -1456,6 +1478,26 @@ void runShortcut() {
   showPill(String(LV_SYMBOL_REFRESH "  ") + label, lv_palette_main(LV_PALETTE_BLUE));
   if (type == "switch") toggleSwitch(node);
   else startTileTask(node, runOff ? node["shortcut"]["off"].as<JsonObjectConst>() : JsonObjectConst());
+}
+
+// Full-screen pages (player, level, weather, dashboard) run the shortcut
+// button where they are, instead of closing for the menu to run it, so a
+// start view stays up whatever the shortcut does. Its pill shows on the top
+// layer; its switch reply or task result is polled here. A dialog (a
+// confirmation, a failed switch's notice) replaces the page: true then, and
+// the page redraws itself.
+bool runShortcutHere() {
+  lv_obj_t *before = lv_screen_active();
+  runShortcut();
+  return lv_screen_active() != before;
+}
+
+bool pollShortcutHere() {
+  lv_obj_t *before = lv_screen_active();
+  pollSwitchReply();
+  pollTileTasks();
+  pollShortcutPill();
+  return lv_screen_active() != before;
 }
 
 // Settings > Shortcut button: a list of everything it can run, "None" first.
@@ -2084,11 +2126,11 @@ void weatherScreen(int startPage) {
       if (i < (int)gAlerts.size()) weatherAlertDetail(gAlerts[i]);
       drawWeatherPage(r, page, LV_SCREEN_LOAD_ANIM_NONE);
     } else if (ev == InputEvent::ShortcutPress) {
-      inputInject(ev);
-      return;
+      if (runShortcutHere()) drawWeatherPage(r, page, LV_SCREEN_LOAD_ANIM_NONE);
     } else if (ev != InputEvent::None && ev != InputEvent::EncoderPressShort) {
       return;  // back button / BOOT / swipe down
     }
+    if (pollShortcutHere()) drawWeatherPage(r, page, LV_SCREEN_LOAD_ANIM_NONE);
     if (gAlertsChanged && page == kWxAlertsPage) {
       gAlertsChanged = false;
       drawWeatherPage(r, page, LV_SCREEN_LOAD_ANIM_NONE);
@@ -3313,10 +3355,18 @@ void playerScreen(JsonObjectConst node) {
     } else if (ev == InputEvent::EncoderPressLong) {
       break;  // a long push: back (the knob's turn is the volume here)
     } else if (ev == InputEvent::ShortcutPress) {
-      inputInject(ev);
-      break;
+      if (runShortcutHere()) {  // a dialog replaced the player: open it again
+        gPlayerUi = {};
+        playerScreen(node);
+        return;
+      }
     } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
       break;  // back, BOOT, swipe down
+    }
+    if (pollShortcutHere()) {
+      gPlayerUi = {};
+      playerScreen(node);
+      return;
     }
     pollPlayer();
     if (dashboardDue()) break;
@@ -4182,8 +4232,7 @@ void dashboardScreen(bool asHome) {
       if (st.total > 1) step(1);  // BOOT: next page (with or without auto-rotation)
       Serial.printf("[Dashboard] BOOT: page %d/%d\n", i + 1, st.total);
     } else if (ev == InputEvent::ShortcutPress) {
-      inputInject(ev);
-      break;
+      if (runShortcutHere()) dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
     } else if (ev != InputEvent::None && ev != InputEvent::SecondaryAction) {
       break;  // BOOT held, back, swipe down: the menu (or wherever it was opened from)
     }
@@ -4239,6 +4288,7 @@ void dashboardScreen(bool asHome) {
     } else if (st.level) {
       dashPollLevel(findNode(configMenu(), pg["item"] | ""), st, refreshMs);
     }
+    if (pollShortcutHere()) dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);
     pollPlayer();
     if (pollWeatherAlerts()) dashDraw(pages, i, st, refreshMs, LV_SCREEN_LOAD_ANIM_NONE);  // a new alert was shown
     delay(5);
